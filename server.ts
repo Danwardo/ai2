@@ -53,8 +53,9 @@ app.post('/api/scene/generate', async (req, res) => {
     const allowedRatios = ['1:1', '3:2', '2:3', '3:4', '4:3', '9:16', '16:9'];
     const aspectRatio = furniture?.aspectRatio && allowedRatios.includes(furniture.aspectRatio)
       ? furniture.aspectRatio : '4:3';
+    const lawnDetail = 'Where lawn is visible, photograph maintained grass with subtle irregularity in height, direction and green tones. Resolve individual blades close to the camera, with finer and gradually less distinct texture towards the far lawn.';
     const plateInstructions =
-      'Show a broad, clear section of level ground across the lower half of the frame with enough room for a chair or dining set. Use a natural camera height, straight verticals and realistic, soft light. Keep the central area empty. The scene must contain no furniture, people, product shadows, lettering or placeholders.';
+      'Show a broad, clear section of level ground across the lower half of the frame with enough room for a chair or dining set. Use a natural camera height, straight verticals and photographic exposure. Keep the central area empty. The scene must contain no furniture, people, product shadows, lettering or placeholders. ' + lawnDetail;
 
     let contents: Parameters<GoogleGenAI['models']['generateContent']>[0]['contents'];
     if (furniture) {
@@ -67,8 +68,8 @@ app.post('/api/scene/generate', async (req, res) => {
       const orientation = typeof furniture.orientation === 'string' ? furniture.orientation.trim().slice(0, 500) : '';
       const gardenView = reference.viewpoint?.trim();
       const backgroundDirection = gardenView
-        ? `The approved photo identifies the garden, its style, planting, materials, light and season. Make this shot in a clearly different part of that garden: ${gardenView} The new view must have a different foreground and backdrop. Recompose the background and reveal adjacent parts of the property. A crop, minor pan or furniture swap on the original background does not satisfy this request. Choose a camera position in the new area that still matches the product's source angle.`
-        : 'Keep the approved location, background and framing as close to image 2 as possible.';
+        ? `The approved photo identifies the garden, its style, planting, materials, light and season. Make this shot in a clearly different part of that garden: ${gardenView} The new view must have a different foreground and backdrop. Recompose the background and reveal adjacent parts of the property. A crop, minor pan or furniture swap on the original background does not satisfy this request. Use the requested product viewpoint when composing this new area.`
+        : 'Use the approved location and sightline in image 2. Frame the product as the main subject.';
       const backgroundOnlyPrompt = `Generate a photorealistic empty garden photograph to fit image 1 exactly as framed. Image 1 fixes the camera position, height, lens perspective, horizon, and the projected positions of the furniture's feet. Image 2 is the location reference.
 ${gardenView ? `Show a recognisably different area of that same garden: ${gardenView} Interpret this as a change to the surroundings in the fixed camera view from image 1.` : 'Use the garden and landmarks from image 2, with the camera framing from image 1.'}
 Replace all the original surroundings with the new garden. Keep the original furniture footprint clear and match the ground perspective to the feet in image 1. The app will put the original furniture back at the exact same coordinates. If the scene lighting calls for a cast shadow, include a soft, coherent cast shadow aligned to the source furniture footprint. Leave the small contact shadows beneath individual feet for compositing. Match the source furniture's light direction, softness, colour temperature and exposure; avoid dramatically backlit or oversaturated lighting unless it is present in the source. Keep the garden natural and in realistic focus without a glossy or cinematic look. Return only the empty garden with suitable unobstructed ground: no furniture, silhouettes, people, or placeholders. Do not zoom, crop, roll or change the perspective from image 1.`;
@@ -80,8 +81,9 @@ Replace all the original surroundings with the new garden. Keep the original fur
 PRODUCT GEOMETRY IS THE TOP PRIORITY. Use the furniture in image 1 as a geometric template. Preserve the outside silhouette, width relative to height and depth, and the relative positions of legs, arms, seat, back and joints. For a bench, preserve the overall width-to-height ratio, the leg spacing, seat depth, arm spacing, and the number and spacing of every slat. Do not widen the bench to fill the composition. Change overall size only with uniform scaling. Match hardware, material, teak colour and grain. Keep the exact number and arrangement of pieces shown. Do not add props, redesign parts or mirror the furniture.
 ${orientation
     ? 'The user explicitly requests this change to product orientation: ' + orientation + '. Preserve all other design details.'
-    : 'Start with the source camera height, facing direction and visible sides. A small perspective adjustment is acceptable if needed to seat the product naturally. Keep the characteristic front and side proportions.'}
-${backgroundDirection} Choose the most natural spot for the furniture in this specific view. Frame the entire product, including every foot and arm, with breathing room around its silhouette. Keep nearby foliage from hiding parts of the furniture. Adjust the camera framing or move the product on the ground to make it fit at believable scale.
+    : 'Start with the source camera height, facing direction and visible sides. A small perspective adjustment is acceptable if needed to seat the product naturally. Match how much of each side and the top is visible. For seating, use the visible arm faces and the slope of the front seat rail as guides. Preserve a straight-on view when the source is straight-on.'}
+${backgroundDirection} Choose the most natural spot for the furniture in this specific view. Frame the entire product, including every foot and arm, with breathing room around its silhouette. For a catalogue view, aim for about two thirds of the frame width for a landscape product, or a comparable share of frame height for a tall item. Set camera distance to achieve this at realistic scale. Keep nearby foliage from hiding parts of the furniture. Adjust the camera framing or move the product on the ground to make it fit at believable scale.
+${lawnDetail} Where feet meet turf, let a few short blades overlap the bottom edge of each visible foot and darken the immediate contact patch. On paving, show direct contact with the stone surface.
 Relight the actual material for this location: render the sky fill on upward-facing surfaces, reflected ground light on the underside and directional highlights on edges facing the sun. Preserve the wood finish and its grain under that illumination. Set a shared exposure and focus plane for the furniture and surrounding ground. Show the garden through each opening. Rest every foot naturally on the ground surface, with contact and cast shadows that follow the light in this view. Render a realistic catalogue photograph with the whole furniture piece in focus from the nearest foot to the farthest edge. Preserve fine wood fibres, grain and crisp joinery. Avoid diffusion, soft-focus filters, artificial smoothing and heavy bokeh. Keep the gaps between slats open to the new background. Output the finished photograph.` },
         ],
       };
@@ -96,7 +98,7 @@ Relight the actual material for this location: render the sky fill on upward-fac
         ],
       };
     } else {
-      contents = `Generate one photorealistic, empty background plate for furniture catalogue photography.\nEnvironment: ${description}. ${plateInstructions}`;
+      contents = `Generate one photorealistic, empty background plate for furniture catalogue photography.\nEnvironment: ${description}. Follow any lighting specified in the description. For an outdoor scene with unspecified lighting, use bright afternoon daylight softened by light cloud from one side, with gentle highlights and readable shadows. ${plateInstructions}`;
     }
 
     const response = await getGenAIClient().models.generateContent({
