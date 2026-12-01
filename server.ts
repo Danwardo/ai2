@@ -68,16 +68,20 @@ app.post('/api/scene/generate', async (req, res) => {
       const scale = scaleDepth === 'hero' ? 'Give the product a prominent foreground position.'
         : scaleDepth === 'accent' ? 'Place the product farther back in the scene.' : 'Use a realistic scale relative to the surroundings.';
       const orientation = typeof furniture.orientation === 'string' ? furniture.orientation.trim().slice(0, 500) : '';
+      const gardenView = reference.viewpoint?.trim();
+      const backgroundDirection = gardenView
+        ? `The approved photo identifies the garden, its style, planting, materials, light and season. Make this shot in a clearly different part of that garden: ${gardenView} The new view must have a different foreground and backdrop. Recompose the background and reveal adjacent parts of the property. A crop, minor pan or furniture swap on the original background does not satisfy this request. Choose a camera position in the new area that still matches the product's source angle.`
+        : 'Keep the approved location, background and framing as close to image 2 as possible.';
       contents = {
         parts: [
           { inlineData: parseDataUrl(furniture.source) },
           { inlineData: parseDataUrl(reference.source) },
           { text: `Create one photorealistic catalogue photograph. Image 1 is the furniture source. Image 2 is the approved location. Insert exactly the furniture shown in image 1 into image 2 and discard the source photo's surroundings.
-Match the precise silhouette, proportions, leg and arm profiles, slat count, spacing, joinery, hardware, material, teak colour and grain. Keep the exact number and arrangement of pieces shown. Do not add props, redesign parts or mirror the furniture.
+PRODUCT GEOMETRY IS THE TOP PRIORITY. Use the furniture in image 1 as a geometric template. Preserve the outside silhouette, width relative to height and depth, and the relative positions of legs, arms, seat, back and joints. For a bench, preserve the overall width-to-height ratio, the leg spacing, seat depth, arm spacing, and the number and spacing of every slat. Do not widen the bench to fill the composition. Change overall size only with uniform scaling. Match hardware, material, teak colour and grain. Keep the exact number and arrangement of pieces shown. Do not add props, redesign parts or mirror the furniture.
 ${orientation
     ? 'The user explicitly requests this change to product orientation: ' + orientation + '. Preserve all other design details.'
     : 'Preserve the furniture viewpoint exactly as photographed: the same facing direction, camera elevation, visible sides and foreshortening. Adapt the scene perspective to fit the product angle if needed. Do not rotate the product to fit the scene.'}
-Use the same location, architecture, plants, materials, weather and light as image 2. ${reference.viewpoint || 'Keep the background framing as close to image 2 as possible.'} Any camera variation must remain compatible with the instructed product angle. ${position} ${scale}
+${backgroundDirection} ${position} ${scale} Leave extra space around the furniture if needed to preserve its proportions.
 Rest every visible foot on the same ground plane. Integrate the product with natural light and realistic edge detail. ${lockGroundShadows ? 'Show soft, scene-matched contact shadows directly under the feet and a consistent cast shadow.' : 'Keep shadows subtle and consistent with the scene.'} Keep the gaps between slats open to the new background. Output the finished photograph.` },
         ],
       };
@@ -87,7 +91,7 @@ Rest every visible foot on the same ground plane. Integrate the product with nat
         parts: [
           { inlineData: { data, mimeType } },
           {
-            text: `Create an empty background photograph of this exact place from a slightly different camera position. Camera direction: ${reference.viewpoint}. Keep the same architecture, terrace, floor materials, plants, landmarks, weather and time of day. Preserve recognizable details and their positions. Move the camera only slightly, with modest perspective change and similar framing. ${plateInstructions}`,
+            text: `Create an empty photograph from a clearly different spot in this same garden: ${reference.viewpoint} Keep the same property, planting style, materials, weather and time of day. Show a visibly different foreground, sightline and backdrop that fit the property. Avoid reusing the original composition. ${plateInstructions}`,
           },
         ],
       };

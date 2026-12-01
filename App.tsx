@@ -28,12 +28,21 @@ const SAMPLE_FURNITURE_URLS = [
   }
 ];
 
-const VIEWPOINTS = [
-  'Shift the camera slightly left and turn it back towards the original focal point.',
-  'Shift the camera slightly right and turn it back towards the original focal point.',
-  'Move the camera a little closer at a slightly lower height.',
-  'Step slightly back and to the left while keeping the same focal point.',
+const GARDEN_SPOTS = [
+  'Move to the edge of the lawn beside the planted border. Frame across the lawn, with planting much closer to one side of the camera.',
+  'Move to the far end of the garden and look back across the lawn from the opposite side. Show a different boundary and a different arrangement of near and distant plants.',
+  'Move to a sheltered seating nook beside the garden path. Give the path a visible diagonal through the frame and use the planting at the nook as the backdrop.',
+  'Move to the opposite side of the terrace or open area. Look diagonally towards the main planting and bring a different garden feature into the foreground.',
+  'Move into a quieter corner near a hedge or wall that fits this garden. Use that boundary behind the product and show the rest of the garden off to one side.',
+  'Move to an opening between two planted areas. Look through the opening across a different section of the garden, with planting framing both sides.',
 ];
+
+function gardenSpot(index: number) {
+  if (index <= 0) return '';
+  const spot = GARDEN_SPOTS[(index - 1) % GARDEN_SPOTS.length];
+  const repeat = Math.floor((index - 1) / GARDEN_SPOTS.length);
+  return repeat === 0 ? spot : `${spot} Use another position in that area for photo ${index + 1}, with a different foreground and sightline.`;
+}
 
 const App: React.FC = () => {
   const [images, setImages] = useState<ImageItem[]>([]);
@@ -165,26 +174,32 @@ const App: React.FC = () => {
       const scene = activeScene;
       if (!scene) return;
       const sceneSource = scene.base64 || (scene.file ? await fileToBase64(scene.file) : await urlToBase64(scene.previewUrl));
-      let viewpointReference: string | undefined;
+      let preparedReference: Promise<string> | undefined;
+      const getReference = () => {
+        preparedReference ??= resizeImageToMax(sceneSource, settings.performanceSpeed === 'turbo' ? 1024 : 1536);
+        return preparedReference;
+      };
+      const mediumPreview = settings.performanceSpeed === 'turbo' ? 1536 : 2048;
       const key = compositionKey(scene);
 
-      for (const item of items) {
+      const processItem = async (item: ImageItem) => {
         const started = performance.now();
-        setActiveId(item.id);
         setImages(prev => prev.map(img => img.id === item.id
           ? { ...img, status: 'processing', error: null, resultUrl: null }
           : img));
         try {
           const index = images.findIndex(image => image.id === item.id);
+          const viewpoint = varyViewpoints ? gardenSpot(index) : '';
           let background = sceneSource;
           let resultUrl: string;
           if (insertionMode === 'nano') {
-            setProgress('Inserting ' + item.file.name + ' with Nano Banana…');
-            viewpointReference ??= await resizeImageToMax(sceneSource, 1536);
-            const source = await resizeImageToMax(item.previewUrl, 2048, 0.94);
+            const [reference, source] = await Promise.all([
+              getReference(),
+              resizeImageToMax(item.previewUrl, mediumPreview, 0.94),
+            ]);
             resultUrl = await generateEmptyScene(scene.description || scene.title, settings.performanceSpeed, {
-              source: viewpointReference,
-              viewpoint: varyViewpoints && index > 0 ? VIEWPOINTS[(index - 1) % VIEWPOINTS.length] : '',
+              source: reference,
+              viewpoint,
             }, { source, settings, orientation: orientation.trim() });
           } else {
             const file = item.cutoutFile ?? item.file;
@@ -192,17 +207,16 @@ const App: React.FC = () => {
             setProgress('Cutting out ' + item.file.name + '…');
             const cutout = await getFurnitureCutout(file, source, !!item.cutoutFile);
             const viewKey = JSON.stringify([scene.id, settings.performanceSpeed, index]);
-            if (varyViewpoints && index > 0) {
+            if (viewpoint) {
               const cached = viewpoints.current.get(item.file);
               if (cached?.key === viewKey) {
                 background = cached.source;
               } else {
                 try {
                   setProgress('Generating another viewpoint…');
-                  viewpointReference ??= await resizeImageToMax(sceneSource, 1536);
                   background = await generateEmptyScene(scene.description || scene.title, settings.performanceSpeed, {
-                    source: viewpointReference,
-                    viewpoint: VIEWPOINTS[(index - 1) % VIEWPOINTS.length],
+                    source: await getReference(),
+                    viewpoint,
                   });
                 } catch (error) {
                   const detail = error instanceof Error ? error.message : '';
@@ -225,6 +239,21 @@ const App: React.FC = () => {
           setImages(prev => prev.map(img => img.id === item.id
             ? { ...img, status: 'error', error: message }
             : img));
+        }
+      };
+
+      if (insertionMode === 'nano') {
+        if (items.length) setActiveId(items[0].id);
+        setProgress(items.length > 1 ? 'Inserting batch with Nano Banana…' : 'Inserting with Nano Banana…');
+        const queue = items.values();
+        const runWorker = async () => {
+          for (const item of queue) await processItem(item);
+        };
+        await Promise.all(Array.from({ length: Math.min(2, items.length) }, runWorker));
+      } else {
+        for (const item of items) {
+          setActiveId(item.id);
+          await processItem(item);
         }
       }
     } catch (error) {
@@ -556,12 +585,12 @@ const App: React.FC = () => {
               <select value={varyViewpoints ? 'varied' : 'identical'} disabled={busy}
                 onChange={event => setVaryViewpoints(event.target.value === 'varied')}
                 className="mt-2 block w-full rounded-xl border border-slate-700 bg-slate-950 p-2 text-xs">
-                <option value="varied">Same place, varied viewpoints</option>
+                <option value="varied">Different spots in the same garden</option>
                 <option value="identical">{insertionMode === 'nano' ? 'Same place, fixed framing' : 'Identical background'}</option>
               </select>
             </label>
             <p className="text-xs text-slate-400">
-              {varyViewpoints ? 'Uses the approved scene as the reference for each new angle.' : (insertionMode === 'nano' ? 'Asks Nano Banana to keep the approved scene framing for every image.' : 'Reuses one background image across the entire batch.')}
+              {varyViewpoints ? 'The first photo uses the approved view. Later photos move to other spots in the same garden.' : (insertionMode === 'nano' ? 'Asks Nano Banana to keep the approved scene framing for every image.' : 'Reuses one background image across the entire batch.')}
             </p>
 
           </div>
