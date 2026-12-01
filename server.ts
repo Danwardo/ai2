@@ -81,8 +81,8 @@ Replace all the original surroundings with the new garden. Keep the original fur
 PRODUCT GEOMETRY IS THE TOP PRIORITY. Use the furniture in image 1 as a geometric template. Preserve the outside silhouette, width relative to height and depth, and the relative positions of legs, arms, seat, back and joints. For a bench, preserve the overall width-to-height ratio, the leg spacing, seat depth, arm spacing, and the number and spacing of every slat. Do not widen the bench to fill the composition. Change overall size only with uniform scaling. Match hardware, material, teak colour and grain. Keep the exact number and arrangement of pieces shown. Do not add props, redesign parts or mirror the furniture.
 ${orientation
     ? 'The user explicitly requests this change to product orientation: ' + orientation + '. Preserve all other design details.'
-    : 'Start with the source camera height, facing direction and visible sides. A small perspective adjustment is acceptable if needed to seat the product naturally. Match how much of each side and the top is visible. For seating, use the visible arm faces and the slope of the front seat rail as guides. Preserve a straight-on view when the source is straight-on.'}
-${backgroundDirection} Choose the most natural spot for the furniture in this specific view. Frame the entire product, including every foot and arm, with breathing room around its silhouette. For a catalogue view, aim for about two thirds of the frame width for a landscape product, or a comparable share of frame height for a tall item. Set camera distance to achieve this at realistic scale. Keep nearby foliage from hiding parts of the furniture. Adjust the camera framing or move the product on the ground to make it fit at believable scale.
+    : 'Start with the source camera height, facing direction and visible sides. Keep the source camera elevation and tilt. For a table, match the visible top depth divided by its width, rim thickness, leg spacing and cross-brace positions. Place the garden ground plane around this view. Match how much of each side and the top is visible. For seating, use the visible arm faces and the slope of the front seat rail as guides. Preserve a straight-on view when the source is straight-on.'}
+${backgroundDirection} Choose the most natural spot for the furniture in this specific view. Frame the entire product, including every foot and arm, with breathing room around its silhouette. For a catalogue view, aim for about two thirds of the frame width for a landscape product, or a comparable share of frame height for a tall item. Use uniform image scaling for framing. If an edge or foot is cropped in the source, retain that crop rather than inventing its shape. Keep nearby foliage from hiding parts of the furniture. Adjust the camera framing or move the product on the ground to make it fit at believable scale.
 ${lawnDetail} Where feet meet turf, let a few short blades overlap the bottom edge of each visible foot and darken the immediate contact patch. On paving, show direct contact with the stone surface.
 Relight the actual material for this location: render the sky fill on upward-facing surfaces, reflected ground light on the underside and directional highlights on edges facing the sun. Preserve the wood finish and its grain under that illumination. Set a shared exposure and focus plane for the furniture and surrounding ground. Show the garden through each opening. Rest every foot naturally on the ground surface, with contact and cast shadows that follow the light in this view. Render a realistic catalogue photograph with the whole furniture piece in focus from the nearest foot to the farthest edge. Preserve fine wood fibres, grain and crisp joinery. Avoid diffusion, soft-focus filters, artificial smoothing and heavy bokeh. Keep the gaps between slats open to the new background. Output the finished photograph.` },
         ],
@@ -101,21 +101,48 @@ Relight the actual material for this location: render the sky fill on upward-fac
       contents = `Generate one photorealistic, empty background plate for furniture catalogue photography.\nEnvironment: ${description}. Follow any lighting specified in the description. For an outdoor scene with unspecified lighting, use bright afternoon daylight softened by light cloud from one side, with gentle highlights and readable shadows. ${plateInstructions}`;
     }
 
-    const response = await getGenAIClient().models.generateContent({
-      model: IMAGE_MODEL_NAME,
-      contents,
-      config: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio, imageSize } },
-    });
-
-    const image = response.candidates?.[0]?.content?.parts?.find((part) => part.inlineData?.data)?.inlineData;
-    if (!image?.data) {
-      res.status(502).json({ error: 'No background was returned. Try generating the scene again.' });
+    const client = getGenAIClient();
+    const checkProduct = furniture && !furniture.backgroundOnly;
+    let correction = '';
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const response = await client.models.generateContent({
+        model: IMAGE_MODEL_NAME,
+        contents,
+        config: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio, imageSize } },
+      });
+      const image = response.candidates?.[0]?.content?.parts?.find(part => part.inlineData?.data)?.inlineData;
+      if (!image?.data) {
+        res.status(502).json({ error: 'No image was returned. Please retry this item.' });
+        return;
+      }
+      if (checkProduct) {
+        const review = await client.models.generateContent({
+          model: TEXT_MODEL_NAME,
+          contents: [
+            { inlineData: parseDataUrl(furniture.source) },
+            { inlineData: { data: image.data, mimeType: image.mimeType || 'image/png' } },
+            'Compare the furniture in the source photograph (first) and catalogue candidate (second). Ignore overall scale, position, surroundings, lighting and colour cast. Compare only parts visible in both. Inspect projected width to height, tabletop ellipse depth to width, seat depth, thickness, leg spacing and construction. For a cropped source use visible landmarks, not the full bounding box. Allow minor rendering variation. Reject material changes to shape, perspective or construction. ' +
+              (furniture.orientation?.trim() ? 'Allow the perspective change explicitly requested here: ' + furniture.orientation.trim().slice(0, 500) : 'Match the original viewing angle, especially how much of the top and sides can be seen.') +
+              ' Reply with exactly PASS if the visible geometry matches, or FIX: followed by one concrete correction naming the mismatch and how to restore the source geometry.',
+          ],
+        });
+        const verdict = review.text?.trim() || '';
+        if (verdict !== 'PASS') {
+          correction = /^FIX:\s*(\S[\s\S]*)$/i.exec(verdict)?.[1]?.slice(0, 450) || '';
+          if (!correction || attempt === 1) {
+            res.status(422).json({ error: correction ? 'Product proportions failed the second check. ' + correction : 'Could not verify the furniture proportions. Please retry this item.' });
+            return;
+          }
+          if (typeof contents !== 'object' || Array.isArray(contents) || !('parts' in contents) || !contents.parts) {
+            throw new Error('Missing product references for retry.');
+          }
+          contents.parts.push({ text: 'Correct this issue identified in the previous attempt, using the original furniture photo: ' + correction });
+          continue;
+        }
+      }
+      res.json({ dataUrl: `data:${image.mimeType || 'image/png'};base64,${image.data}` });
       return;
     }
-
-    res.json({
-      dataUrl: `data:${image.mimeType || 'image/png'};base64,${image.data}`,
-    });
   } catch (err: unknown) {
     const error = err as { message?: string; status?: number };
     const status = typeof error?.status === 'number' && error.status >= 400 ? error.status : 500;
