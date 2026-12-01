@@ -69,7 +69,7 @@ app.post('/api/scene/generate', async (req, res) => {
     const response = await getGenAIClient().models.generateContent({
       model: IMAGE_MODEL_NAME,
       contents,
-      config: { imageConfig: { aspectRatio: '4:3', imageSize } },
+      config: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: '4:3', imageSize } },
     });
 
     const image = response.candidates?.[0]?.content?.parts?.find((part) => part.inlineData?.data)?.inlineData;

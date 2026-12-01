@@ -4,16 +4,12 @@ import { InsertionSettings, PerformanceSpeed, ScaleDepth } from '../types';
 interface PlacementControlsProps {
   settings: InsertionSettings;
   onSettingsChange: (settings: InsertionSettings) => void;
-  prompt: string;
-  onPromptChange: (prompt: string) => void;
   disabled?: boolean;
 }
 
 export const PlacementControls: React.FC<PlacementControlsProps> = ({
   settings,
   onSettingsChange,
-  prompt,
-  onPromptChange,
   disabled
 }) => {
   const updateSetting = <K extends keyof InsertionSettings>(key: K, value: InsertionSettings[K]) => {
@@ -136,19 +132,6 @@ export const PlacementControls: React.FC<PlacementControlsProps> = ({
 
       </div>
 
-      {/* Optional Tuning Prompt */}
-      <div className="space-y-2 pt-2 border-t border-slate-800">
-        <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-          Shared background description
-        </label>
-        <textarea
-          value={prompt}
-          onChange={(e) => onPromptChange(e.target.value)}
-          disabled={disabled}
-          placeholder="e.g., Warm Cornish garden, pale limestone terrace and soft afternoon light"
-          className="w-full bg-slate-950 border border-slate-800 rounded-2xl p-3 text-xs text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-blue-500/60 focus:ring-1 focus:ring-blue-500/50 resize-none min-h-[70px] transition-all"
-        />
-      </div>
     </div>
   );
 };

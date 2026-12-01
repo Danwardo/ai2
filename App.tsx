@@ -148,14 +148,18 @@ const App: React.FC = () => {
   };
 
   const runSceneAction = async (items: ImageItem[], generateOnly = false) => {
-    if (running.current) return;
+    if (running.current || (!generateOnly && !activeScene)) return;
     running.current = true;
     setBusy(true);
     setActionError('');
-    setProgress('Preparing the shared scene…');
+    setProgress(generateOnly ? 'Generating background…' : 'Preparing the shared scene…');
     try {
-      const scene = generateOnly || !activeScene ? await buildScene() : activeScene;
-      if (generateOnly) return;
+      if (generateOnly) {
+        await buildScene();
+        return;
+      }
+      const scene = activeScene;
+      if (!scene) return;
       const sceneSource = scene.base64 || (scene.file ? await fileToBase64(scene.file) : await urlToBase64(scene.previewUrl));
       let viewpointReference: string | undefined;
       const key = compositionKey(scene);
@@ -337,6 +341,34 @@ const App: React.FC = () => {
       {/* Main Content Area */}
       <main className="max-w-7xl mx-auto px-6 py-8 grid grid-cols-1 lg:grid-cols-12 gap-8">
         
+        <section aria-labelledby="scene-design-title" className="lg:col-span-12 grid gap-5 lg:grid-cols-2">
+          <form onSubmit={event => {
+            event.preventDefault();
+            if (prompt.trim()) void runSceneAction([], true);
+          }} className="self-start rounded-3xl bg-slate-900/70 border border-slate-800 p-6 space-y-4">
+            <h2 id="scene-design-title" className="text-lg font-bold">Design your scene</h2>
+            <label htmlFor="scene-description" className="block text-sm font-semibold">Describe the background</label>
+            <textarea id="scene-description" value={prompt} onChange={event => setPrompt(event.target.value)}
+              disabled={busy} rows={4} placeholder="A Cornish garden with a pale limestone terrace, olive trees and soft afternoon light"
+              className="block w-full rounded-xl bg-slate-950 border border-slate-700 p-3 text-sm" />
+            <button type="submit" disabled={busy || !prompt.trim()}
+              className="rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold disabled:opacity-40">
+              {busy && progress === 'Generating background…' ? progress : activeScene ? 'Generate another scene' : 'Generate scene'}
+            </button>
+            {busy && progress === 'Generating background…' &&
+              <p role="status" className="text-xs text-slate-400">Creating your background with Nano Banana.</p>}
+            {actionError && <p role="alert" className="text-sm text-red-300">{actionError}</p>}
+            {activeScene && <p className="text-sm text-slate-300">Scene ready. Add your furniture photos below when you’re happy with the preview.</p>}
+          </form>
+          <ReferenceSceneManager
+            activeScene={activeScene}
+            onSceneSelect={setActiveScene}
+            settings={settings}
+            onSettingsChange={setSettings}
+            disabled={busy}
+          />
+        </section>
+
         {/* Left Column: Furniture Queue & Batches */}
         <div className="lg:col-span-3 space-y-5">
           <div className="bg-slate-900/60 rounded-3xl border border-slate-800 p-5 shadow-xl space-y-4">
@@ -478,21 +510,10 @@ const App: React.FC = () => {
 
         {/* Right Column: Designed Reference Scene & Placement Controls */}
         <div className="lg:col-span-4 space-y-6">
-          {/* Reference Scene Manager */}
-          <ReferenceSceneManager
-            activeScene={activeScene}
-            onSceneSelect={setActiveScene}
-            settings={settings}
-            onSettingsChange={setSettings}
-            disabled={busy}
-          />
-
           {/* Placement, Depth & Speed Controls */}
           <PlacementControls
             settings={settings}
             onSettingsChange={setSettings}
-            prompt={prompt}
-            onPromptChange={setPrompt}
             disabled={busy}
           />
 
@@ -509,14 +530,7 @@ const App: React.FC = () => {
             <p className="text-xs text-slate-400">
               {varyViewpoints ? 'Uses the approved scene as the reference for each new angle.' : 'Reuses one background image across the entire batch.'}
             </p>
-            <button type="button" disabled={busy || !prompt.trim()}
-              onClick={() => runSceneAction([], true)}
-              className="w-full rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-semibold disabled:opacity-40">
-              {activeScene ? 'Generate new shared background' : 'Preview shared background'}
-            </button>
-            {activeScene && prompt.trim() && activeScene.description !== prompt.trim() &&
-              <p className="text-xs text-slate-400">Generate a new background to apply this description.</p>}
-            {actionError && <p role="alert" className="text-xs text-red-300">{actionError}</p>}
+
           </div>
 
           {/* Export Preferences */}
@@ -573,7 +587,7 @@ const App: React.FC = () => {
           {/* Action Execution Buttons */}
           <div className="space-y-3">
             <button
-              disabled={!activeImage || busy}
+              disabled={!activeScene || !activeImage || busy}
               onClick={() => activeImage && runSceneAction([activeImage])}
               className="w-full py-4 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed rounded-2xl font-bold transition-all shadow-xl shadow-blue-500/20 flex items-center justify-center gap-2.5 text-sm text-white"
             >
@@ -591,7 +605,7 @@ const App: React.FC = () => {
             </button>
             
             <button
-              disabled={pendingCount === 0 || busy}
+              disabled={!activeScene || pendingCount === 0 || busy}
               onClick={handleBulkGenerate}
               className="w-full py-3.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed rounded-2xl font-bold transition-all border border-slate-700 flex items-center justify-center gap-2 text-xs text-slate-200"
             >
