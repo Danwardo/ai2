@@ -1,6 +1,7 @@
 import path from 'node:path';
 import express from 'express';
 import { GoogleGenAI } from '@google/genai';
+import type { FurnitureInsertion } from './types.ts';
 
 const app = express();
 app.use(express.json({ limit: '50mb' }));
@@ -35,10 +36,11 @@ function parseDataUrl(dataUrl: string): { data: string; mimeType: string } {
 
 app.post('/api/scene/generate', async (req, res) => {
   try {
-    const { description, speed = 'turbo', reference } = req.body as {
+    const { description, speed = 'turbo', reference, furniture } = req.body as {
       description?: string;
       speed?: 'turbo' | 'studio' | 'ultra';
       reference?: { source: string; viewpoint: string };
+      furniture?: FurnitureInsertion;
     };
 
     if (!description && !reference?.source) {
@@ -52,7 +54,34 @@ app.post('/api/scene/generate', async (req, res) => {
       'Show a broad, clear section of level ground across the lower half of the frame with enough room for a chair or dining set. Use a natural camera height, straight verticals and realistic, soft light. Keep the central area empty. The scene must contain no furniture, people, product shadows, lettering or placeholders.';
 
     let contents: Parameters<GoogleGenAI['models']['generateContent']>[0]['contents'];
-    if (reference?.source) {
+    if (furniture) {
+      const imageDataUrl = /^data:image\/(?:jpeg|png|webp);base64,/i;
+      if (typeof furniture.source !== 'string' || typeof reference?.source !== 'string' ||
+          !imageDataUrl.test(furniture.source) || !imageDataUrl.test(reference.source)) {
+        res.status(400).json({ error: 'Insertion requires a furniture photo and an approved scene.' });
+        return;
+      }
+      const { anchor, customPoint, scaleDepth, lockGroundShadows } = furniture.settings ?? {};
+      const position = anchor === 'custom' && Number.isFinite(customPoint?.x) && Number.isFinite(customPoint?.y)
+        ? `Place the centre of the furniture footprint around ${customPoint!.x}% from the left and ${customPoint!.y}% from the top.`
+        : `Place the furniture ${anchor === 'left' || anchor === 'right' ? 'towards the ' + anchor : 'centrally'} in the scene.`;
+      const scale = scaleDepth === 'hero' ? 'Give the product a prominent foreground position.'
+        : scaleDepth === 'accent' ? 'Place the product farther back in the scene.' : 'Use a realistic scale relative to the surroundings.';
+      const orientation = typeof furniture.orientation === 'string' ? furniture.orientation.trim().slice(0, 500) : '';
+      contents = {
+        parts: [
+          { inlineData: parseDataUrl(furniture.source) },
+          { inlineData: parseDataUrl(reference.source) },
+          { text: `Create one photorealistic catalogue photograph. Image 1 is the furniture source. Image 2 is the approved location. Insert exactly the furniture shown in image 1 into image 2 and discard the source photo's surroundings.
+Match the precise silhouette, proportions, leg and arm profiles, slat count, spacing, joinery, hardware, material, teak colour and grain. Keep the exact number and arrangement of pieces shown. Do not add props, redesign parts or mirror the furniture.
+${orientation
+    ? 'The user explicitly requests this change to product orientation: ' + orientation + '. Preserve all other design details.'
+    : 'Preserve the furniture viewpoint exactly as photographed: the same facing direction, camera elevation, visible sides and foreshortening. Adapt the scene perspective to fit the product angle if needed. Do not rotate the product to fit the scene.'}
+Use the same location, architecture, plants, materials, weather and light as image 2. ${reference.viewpoint || 'Keep the background framing as close to image 2 as possible.'} Any camera variation must remain compatible with the instructed product angle. ${position} ${scale}
+Rest every visible foot on the same ground plane. Integrate the product with natural light and realistic edge detail. ${lockGroundShadows ? 'Show soft, scene-matched contact shadows directly under the feet and a consistent cast shadow.' : 'Keep shadows subtle and consistent with the scene.'} Keep the gaps between slats open to the new background. Output the finished photograph.` },
+        ],
+      };
+    } else if (reference?.source) {
       const { data, mimeType } = parseDataUrl(reference.source);
       contents = {
         parts: [

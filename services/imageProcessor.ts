@@ -129,3 +129,9 @@ export function generateSeoFilename(keywords: string, originalName: string, inde
   const suffix = isWeb ? '-web' : '-full';
   return `${base}-${index + 1}${suffix}.jpg`;
 }
+
+export function imageFileExtension(dataUrl: string): 'jpg' | 'webp' | 'png' {
+  if (dataUrl.startsWith('data:image/jpeg;')) return 'jpg';
+  if (dataUrl.startsWith('data:image/webp;')) return 'webp';
+  return 'png';
+}

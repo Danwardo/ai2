@@ -9,7 +9,7 @@ import {
   SupportedAspectRatio, 
   generateSeoKeywords 
 } from './services/geminiService';
-import { resizeImage, generateSeoFilename, resizeImageToMax, urlToBase64 } from './services/imageProcessor';
+import { resizeImage, imageFileExtension, generateSeoFilename, resizeImageToMax, urlToBase64 } from './services/imageProcessor';
 import { ImageItem, ReferenceScene, InsertionSettings } from './types';
 import { composeFurniture, getFurnitureCutout } from './services/furnitureCompositor';
 
@@ -52,6 +52,8 @@ const App: React.FC = () => {
     lockGroundShadows: true,
   });
 
+  const [insertionMode, setInsertionMode] = useState<'nano' | 'cutout'>('nano');
+  const [orientation, setOrientation] = useState('');
   const [varyViewpoints, setVaryViewpoints] = useState(true);
   const viewpoints = useRef(new WeakMap<File, { key: string; source: string }>());
   const [busy, setBusy] = useState(false);
@@ -60,7 +62,9 @@ const App: React.FC = () => {
   const running = useRef(false);
   const compositionKey = (scene: ReferenceScene) => JSON.stringify([
     scene.id, settings.anchor, settings.customPoint, settings.scaleDepth, settings.lockGroundShadows,
-    varyViewpoints, varyViewpoints ? settings.performanceSpeed : null,
+    varyViewpoints, insertionMode,
+    insertionMode === 'nano' ? orientation.trim() : null,
+    varyViewpoints || insertionMode === 'nano' ? settings.performanceSpeed : null,
   ]);
   const currentKey = activeScene ? compositionKey(activeScene) : '';
   const pendingCount = images.filter(item => item.compositionKey !== currentKey || item.status !== 'completed').length;
@@ -171,33 +175,44 @@ const App: React.FC = () => {
           ? { ...img, status: 'processing', error: null, resultUrl: null }
           : img));
         try {
-          const file = item.cutoutFile ?? item.file;
-          const source = item.cutoutFile ? await fileToBase64(file) : item.previewUrl;
-          setProgress('Cutting out ' + item.file.name + '…');
-          const cutout = await getFurnitureCutout(file, source, !!item.cutoutFile);
           const index = images.findIndex(image => image.id === item.id);
-          const viewKey = JSON.stringify([scene.id, settings.performanceSpeed, index]);
           let background = sceneSource;
-          if (varyViewpoints && index > 0) {
-            const cached = viewpoints.current.get(item.file);
-            if (cached?.key === viewKey) {
-              background = cached.source;
-            } else {
-              try {
-                setProgress('Generating another viewpoint…');
-                viewpointReference ??= await resizeImageToMax(sceneSource, 1536);
-                background = await generateEmptyScene(scene.description || scene.title, settings.performanceSpeed, {
-                  source: viewpointReference,
-                  viewpoint: VIEWPOINTS[(index - 1) % VIEWPOINTS.length],
-                });
-              } catch (error) {
-                const detail = error instanceof Error ? error.message : '';
-                throw new Error(detail || 'This viewpoint could not be generated. Retry or choose Identical background.');
+          let resultUrl: string;
+          if (insertionMode === 'nano') {
+            setProgress('Inserting ' + item.file.name + ' with Nano Banana…');
+            viewpointReference ??= await resizeImageToMax(sceneSource, 1536);
+            const source = await resizeImageToMax(item.previewUrl, 2048, 0.94);
+            resultUrl = await generateEmptyScene(scene.description || scene.title, settings.performanceSpeed, {
+              source: viewpointReference,
+              viewpoint: varyViewpoints && index > 0 ? VIEWPOINTS[(index - 1) % VIEWPOINTS.length] : '',
+            }, { source, settings, orientation: orientation.trim() });
+          } else {
+            const file = item.cutoutFile ?? item.file;
+            const source = item.cutoutFile ? await fileToBase64(file) : item.previewUrl;
+            setProgress('Cutting out ' + item.file.name + '…');
+            const cutout = await getFurnitureCutout(file, source, !!item.cutoutFile);
+            const viewKey = JSON.stringify([scene.id, settings.performanceSpeed, index]);
+            if (varyViewpoints && index > 0) {
+              const cached = viewpoints.current.get(item.file);
+              if (cached?.key === viewKey) {
+                background = cached.source;
+              } else {
+                try {
+                  setProgress('Generating another viewpoint…');
+                  viewpointReference ??= await resizeImageToMax(sceneSource, 1536);
+                  background = await generateEmptyScene(scene.description || scene.title, settings.performanceSpeed, {
+                    source: viewpointReference,
+                    viewpoint: VIEWPOINTS[(index - 1) % VIEWPOINTS.length],
+                  });
+                } catch (error) {
+                  const detail = error instanceof Error ? error.message : '';
+                  throw new Error(detail || 'This viewpoint could not be generated. Retry or choose Identical background.');
+                }
+                viewpoints.current.set(item.file, { key: viewKey, source: background });
               }
-              viewpoints.current.set(item.file, { key: viewKey, source: background });
             }
+            resultUrl = await composeFurniture(cutout, background, settings);
           }
-          const resultUrl = await composeFurniture(cutout, background, settings);
           const seoKeywords = useSeoNaming
             ? await generateSeoKeywords(await resizeImageToMax(resultUrl, 1024), scene.description || scene.title)
             : '';
@@ -243,9 +258,10 @@ const App: React.FC = () => {
        const img = completed[i];
        
        if (saveFullSize) {
+         const extension = imageFileExtension(img.resultUrl!);
          const filename = useSeoNaming 
-           ? generateSeoFilename(img.seoKeywords || "", img.file.name, i, false).replace(/\.jpg$/, ".png")
-           : `in-scene-${img.file.name.replace(/\.[^/.]+$/, "")}.png`;
+           ? generateSeoFilename(img.seoKeywords || "", img.file.name, i, false).replace(/\.jpg$/, "." + extension)
+           : `in-scene-${img.file.name.replace(/\.[^/.]+$/, "")}.${extension}`;
          
          triggerDownload(img.resultUrl!, filename, downloadCounter++);
        }
@@ -497,11 +513,11 @@ const App: React.FC = () => {
           />
           {activeImage && (
             <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400">
-              <button type="button" disabled={busy} onClick={() => cutoutInputRef.current?.click()}
+              {insertionMode === 'cutout' && <button type="button" disabled={busy} onClick={() => cutoutInputRef.current?.click()}
                 className="rounded-lg border border-slate-700 px-3 py-2 disabled:opacity-40">
                 Use transparent PNG cutout
-              </button>
-              {activeImage.cutoutFile && <span>{activeImage.cutoutFile.name}</span>}
+              </button>}
+              {insertionMode === 'cutout' && activeImage.cutoutFile && <span>{activeImage.cutoutFile.name}</span>}
               {activeImage.resultUrl && activeImage.compositionKey !== currentKey &&
                 <span>Previous settings. Run again to update this image.</span>}
             </div>
@@ -517,18 +533,35 @@ const App: React.FC = () => {
             disabled={busy}
           />
 
-          <div className="space-y-2">
+          <div className="space-y-3">
+            <label className="block text-xs font-semibold text-slate-300">
+              Insertion method
+              <select value={insertionMode} disabled={busy}
+                onChange={event => setInsertionMode(event.target.value === 'cutout' ? 'cutout' : 'nano')}
+                className="mt-2 block w-full rounded-xl border border-slate-700 bg-slate-950 p-2 text-xs">
+                <option value="nano">Nano Banana insertion</option>
+                <option value="cutout">Exact cutout</option>
+              </select>
+            </label>
+            {insertionMode === 'nano' && (
+              <label className="block text-xs font-semibold text-slate-300">
+                Change furniture angle (optional)
+                <input value={orientation} onChange={event => setOrientation(event.target.value)}
+                  disabled={busy} maxLength={500} placeholder="Leave blank to keep the original angle"
+                  className="mt-2 block w-full rounded-xl border border-slate-700 bg-slate-950 p-2 text-xs" />
+              </label>
+            )}
             <label className="block text-xs font-semibold text-slate-300">
               Batch backgrounds
               <select value={varyViewpoints ? 'varied' : 'identical'} disabled={busy}
                 onChange={event => setVaryViewpoints(event.target.value === 'varied')}
                 className="mt-2 block w-full rounded-xl border border-slate-700 bg-slate-950 p-2 text-xs">
                 <option value="varied">Same place, varied viewpoints</option>
-                <option value="identical">Identical background</option>
+                <option value="identical">{insertionMode === 'nano' ? 'Same place, fixed framing' : 'Identical background'}</option>
               </select>
             </label>
             <p className="text-xs text-slate-400">
-              {varyViewpoints ? 'Uses the approved scene as the reference for each new angle.' : 'Reuses one background image across the entire batch.'}
+              {varyViewpoints ? 'Uses the approved scene as the reference for each new angle.' : (insertionMode === 'nano' ? 'Asks Nano Banana to keep the approved scene framing for every image.' : 'Reuses one background image across the entire batch.')}
             </p>
 
           </div>

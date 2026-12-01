@@ -1,16 +1,17 @@
-import { PerformanceSpeed, SupportedAspectRatio } from '../types';
+import { FurnitureInsertion, PerformanceSpeed, SupportedAspectRatio } from '../types';
 
 export type { SupportedAspectRatio };
 
 export async function generateEmptyScene(
   description: string,
   speed: PerformanceSpeed,
-  reference?: { source: string; viewpoint: string }
+  reference?: { source: string; viewpoint: string },
+  furniture?: FurnitureInsertion
 ): Promise<string> {
   const response = await fetch('/api/scene/generate', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ description, speed, reference }),
+    body: JSON.stringify({ description, speed, reference, furniture }),
   });
 
   const payload = await response.json().catch(() => ({}));

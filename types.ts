@@ -30,6 +30,12 @@ export interface InsertionSettings {
   customPromptDetails?: string;
 }
 
+export interface FurnitureInsertion {
+  source: string;
+  settings: Pick<InsertionSettings, 'anchor' | 'customPoint' | 'scaleDepth' | 'lockGroundShadows'>;
+  orientation?: string;
+}
+
 export interface ReferenceScene {
   id: string;
   title: string;
