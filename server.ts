@@ -51,7 +51,7 @@ app.post('/api/scene/generate', async (req, res) => {
     const sizeMap: Record<string, string> = { turbo: '1K', studio: '2K', ultra: '4K' };
     const imageSize = sizeMap[speed] || '1K';
     const allowedRatios = ['1:1', '3:2', '2:3', '3:4', '4:3', '9:16', '16:9'];
-    const aspectRatio = furniture?.backgroundOnly && furniture.aspectRatio && allowedRatios.includes(furniture.aspectRatio)
+    const aspectRatio = furniture?.aspectRatio && allowedRatios.includes(furniture.aspectRatio)
       ? furniture.aspectRatio : '4:3';
     const plateInstructions =
       'Show a broad, clear section of level ground across the lower half of the frame with enough room for a chair or dining set. Use a natural camera height, straight verticals and realistic, soft light. Keep the central area empty. The scene must contain no furniture, people, product shadows, lettering or placeholders.';
@@ -80,9 +80,9 @@ Replace all the original surroundings with the new garden. Keep the original fur
 PRODUCT GEOMETRY IS THE TOP PRIORITY. Use the furniture in image 1 as a geometric template. Preserve the outside silhouette, width relative to height and depth, and the relative positions of legs, arms, seat, back and joints. For a bench, preserve the overall width-to-height ratio, the leg spacing, seat depth, arm spacing, and the number and spacing of every slat. Do not widen the bench to fill the composition. Change overall size only with uniform scaling. Match hardware, material, teak colour and grain. Keep the exact number and arrangement of pieces shown. Do not add props, redesign parts or mirror the furniture.
 ${orientation
     ? 'The user explicitly requests this change to product orientation: ' + orientation + '. Preserve all other design details.'
-    : 'Preserve the furniture viewpoint exactly as photographed: the same facing direction, camera elevation, visible sides and foreshortening. Adapt the scene perspective to fit the product angle if needed. Do not rotate the product to fit the scene.'}
+    : 'Start with the source camera height, facing direction and visible sides. A small perspective adjustment is acceptable if needed to seat the product naturally. Keep the characteristic front and side proportions.'}
 ${backgroundDirection} Choose the most natural spot for the furniture in this specific view. Frame the entire product, including every foot and arm, with breathing room around its silhouette. Keep nearby foliage from hiding parts of the furniture. Adjust the camera framing or move the product on the ground to make it fit at believable scale.
-Rest every foot naturally on the ground surface, with contact and cast shadows that follow the light in this view. Render a realistic catalogue photograph with the whole furniture piece in focus from the nearest foot to the farthest edge. Preserve fine wood fibres, grain and crisp joinery. Avoid diffusion, soft-focus filters, artificial smoothing and heavy bokeh. Keep the gaps between slats open to the new background. Output the finished photograph.` },
+Relight the actual material for this location: render the sky fill on upward-facing surfaces, reflected ground light on the underside and directional highlights on edges facing the sun. Preserve the wood finish and its grain under that illumination. Set a shared exposure and focus plane for the furniture and surrounding ground. Show the garden through each opening. Rest every foot naturally on the ground surface, with contact and cast shadows that follow the light in this view. Render a realistic catalogue photograph with the whole furniture piece in focus from the nearest foot to the farthest edge. Preserve fine wood fibres, grain and crisp joinery. Avoid diffusion, soft-focus filters, artificial smoothing and heavy bokeh. Keep the gaps between slats open to the new background. Output the finished photograph.` },
         ],
       };
     } else if (reference?.source) {

@@ -135,3 +135,28 @@ export function imageFileExtension(dataUrl: string): 'jpg' | 'webp' | 'png' {
   if (dataUrl.startsWith('data:image/webp;')) return 'webp';
   return 'png';
 }
+
+export async function encodeCatalogueImage(source: string, maxWidth = Infinity, maxHeight = Infinity): Promise<string> {
+  const image = new Image();
+  image.src = source;
+  await image.decode();
+  const scale = Math.min(1, maxWidth / image.naturalWidth, maxHeight / image.naturalHeight);
+  if (scale === 1 && /^data:image\/(webp|jpeg);base64,/.test(source) && source.length <= 480000) return source;
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+  canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Could not prepare the catalogue image.');
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+  const targetBytes = Math.max(240000, canvas.width * canvas.height * 0.14);
+  let encoded: Blob | null = null;
+  for (const quality of [0.88, 0.82, 0.76]) {
+    encoded = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/webp', quality));
+    if (!encoded) throw new Error('Could not encode the catalogue image.');
+    if (encoded.size <= targetBytes || encoded.type !== 'image/webp') break;
+  }
+  if (!encoded) throw new Error('Could not encode the catalogue image.');
+  const result = await fileToBase64(new File([encoded], 'catalogue', { type: encoded.type }));
+  return scale === 1 && source.length < result.length ? source : result;
+}

@@ -9,9 +9,9 @@ import {
   SupportedAspectRatio, 
   generateSeoKeywords 
 } from './services/geminiService';
-import { resizeImage, imageFileExtension, generateSeoFilename, resizeImageToMax, urlToBase64 } from './services/imageProcessor';
+import { encodeCatalogueImage, imageFileExtension, generateSeoFilename, resizeImageToMax, urlToBase64 } from './services/imageProcessor';
 import { ImageItem, ReferenceScene, InsertionSettings } from './types';
-import { composeFurniture, composeInOriginalFrame, getFurnitureCutout, prepareOriginalFrame } from './services/furnitureCompositor';
+import { composeFurniture, getFurnitureCutout } from './services/furnitureCompositor';
 
 const SAMPLE_FURNITURE_URLS = [
   {
@@ -63,7 +63,6 @@ const App: React.FC = () => {
 
   const [insertionMode, setInsertionMode] = useState<'nano' | 'cutout'>('nano');
   const [orientation, setOrientation] = useState('');
-  const lockOriginal = insertionMode === 'nano' && !orientation.trim();
   const [varyViewpoints, setVaryViewpoints] = useState(true);
   const viewpoints = useRef(new WeakMap<File, { key: string; source: string }>());
   const [busy, setBusy] = useState(false);
@@ -201,18 +200,10 @@ const App: React.FC = () => {
               canUseOriginal ? fileToBase64(item.file)
                 : resizeImageToMax(item.previewUrl, turbo ? 1536 : 3072, turbo ? 0.94 : 0.98),
             ]);
-            const frame = lockOriginal ? await prepareOriginalFrame(item.file, item.previewUrl, item.cutoutFile) : null;
-            if (frame) setProgress('Generating the garden around the original furniture…');
-            const generated = await generateEmptyScene(scene.description || scene.title, settings.performanceSpeed, {
+            resultUrl = await generateEmptyScene(scene.description || scene.title, settings.performanceSpeed, {
               source: reference,
               viewpoint,
-            }, { source, orientation: orientation.trim(), backgroundOnly: lockOriginal, aspectRatio: item.aspectRatio });
-            if (frame) {
-              background = generated;
-              resultUrl = await composeInOriginalFrame(frame, background);
-            } else {
-              resultUrl = generated;
-            }
+            }, { source, orientation: orientation.trim(), aspectRatio: item.aspectRatio });
           } else {
             const file = item.cutoutFile ?? item.file;
             const source = item.cutoutFile ? await fileToBase64(file) : item.previewUrl;
@@ -239,6 +230,7 @@ const App: React.FC = () => {
             }
             resultUrl = await composeFurniture(cutout, background, settings);
           }
+          resultUrl = await encodeCatalogueImage(resultUrl);
           const seoKeywords = useSeoNaming
             ? await generateSeoKeywords(await resizeImageToMax(resultUrl, 1024), scene.description || scene.title)
             : '';
@@ -254,7 +246,7 @@ const App: React.FC = () => {
         }
       };
 
-      if (insertionMode === 'nano' && !lockOriginal) {
+      if (insertionMode === 'nano') {
         if (items.length) setActiveId(items[0].id);
         setProgress(items.length > 1 ? 'Inserting batch with Nano Banana…' : 'Inserting with Nano Banana…');
         const queue = items.values();
@@ -265,7 +257,6 @@ const App: React.FC = () => {
       } else {
         for (const item of items) {
           setActiveId(item.id);
-          if (lockOriginal) setProgress('Preserving the original furniture in ' + item.file.name + '…');
           await processItem(item);
         }
       }
@@ -310,10 +301,10 @@ const App: React.FC = () => {
 
        if (saveWebSize) {
          try {
-           const webUrl = await resizeImage(img.resultUrl!, 1920, 1080);
+           const webUrl = await encodeCatalogueImage(img.resultUrl!, 1920, 1080);
            const filename = useSeoNaming 
-             ? generateSeoFilename(img.seoKeywords || "", img.file.name, i, true)
-             : `in-scene-${img.file.name.replace(/\.[^/.]+$/, "")}-web.jpg`;
+             ? generateSeoFilename(img.seoKeywords || "", img.file.name, i, true).replace(/\.jpg$/, "." + imageFileExtension(webUrl))
+             : `in-scene-${img.file.name.replace(/\.[^/.]+$/, "")}-web.${imageFileExtension(webUrl)}`;
            
            triggerDownload(webUrl, filename, downloadCounter++);
          } catch (e) {
@@ -556,11 +547,11 @@ const App: React.FC = () => {
           />
           {activeImage && (
             <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400">
-              {(insertionMode === 'cutout' || lockOriginal) && <button type="button" disabled={busy} onClick={() => cutoutInputRef.current?.click()}
+              {insertionMode === 'cutout' && <button type="button" disabled={busy} onClick={() => cutoutInputRef.current?.click()}
                 className="rounded-lg border border-slate-700 px-3 py-2 disabled:opacity-40">
-                {lockOriginal ? 'Use full-frame transparent PNG' : 'Use transparent PNG cutout'}
+                Use transparent PNG cutout
               </button>}
-              {(insertionMode === 'cutout' || lockOriginal) && activeImage.cutoutFile && <span>{activeImage.cutoutFile.name}</span>}
+              {insertionMode === 'cutout' && activeImage.cutoutFile && <span>{activeImage.cutoutFile.name}</span>}
               {activeImage.resultUrl && activeImage.compositionKey !== currentKey &&
                 <span>Previous settings. Run again to update this image.</span>}
             </div>
@@ -583,7 +574,7 @@ const App: React.FC = () => {
               <select value={insertionMode} disabled={busy}
                 onChange={event => setInsertionMode(event.target.value === 'cutout' ? 'cutout' : 'nano')}
                 className="mt-2 block w-full rounded-xl border border-slate-700 bg-slate-950 p-2 text-xs">
-                <option value="nano">Nano Banana background edit</option>
+                <option value="nano">Nano Banana scene insertion</option>
                 <option value="cutout">Exact cutout</option>
               </select>
             </label>
@@ -591,7 +582,7 @@ const App: React.FC = () => {
               <label className="block text-xs font-semibold text-slate-300">
                 Change furniture angle (optional)
                 <input value={orientation} onChange={event => setOrientation(event.target.value)}
-                  disabled={busy} maxLength={500} placeholder="Leave blank to lock the original furniture"
+                  disabled={busy} maxLength={500} placeholder="Automatic · stay close to the source angle"
                   className="mt-2 block w-full rounded-xl border border-slate-700 bg-slate-950 p-2 text-xs" />
               </label>
             )}
@@ -628,7 +619,7 @@ const App: React.FC = () => {
                   <span className="text-[10px] font-bold">Full Res</span>
                   {saveFullSize && <i className="fa-solid fa-check text-[9px] text-blue-400"></i>}
                 </div>
-                <span className="text-[8px] text-slate-500 block">Original Quality</span>
+                <span className="text-[8px] text-slate-500 block">Optimised file</span>
               </button>
 
               <button
