@@ -4,12 +4,14 @@ import { InsertionSettings, PerformanceSpeed, ScaleDepth } from '../types';
 interface PlacementControlsProps {
   settings: InsertionSettings;
   onSettingsChange: (settings: InsertionSettings) => void;
+  showManualPlacement: boolean;
   disabled?: boolean;
 }
 
 export const PlacementControls: React.FC<PlacementControlsProps> = ({
   settings,
   onSettingsChange,
+  showManualPlacement,
   disabled
 }) => {
   const updateSetting = <K extends keyof InsertionSettings>(key: K, value: InsertionSettings[K]) => {
@@ -25,7 +27,7 @@ export const PlacementControls: React.FC<PlacementControlsProps> = ({
       <div className="space-y-2.5">
         <div className="flex items-center justify-between">
           <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
-            <i className="fa-solid fa-gauge-high text-blue-400"></i> Generated background resolution
+            <i className="fa-solid fa-gauge-high text-blue-400"></i> Image quality
           </label>
           <span className="text-[9px] font-semibold text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded-full border border-blue-500/20">
             {settings.performanceSpeed === 'turbo' ? '1K' : settings.performanceSpeed === 'studio' ? '2K' : '4K'}
@@ -77,6 +79,7 @@ export const PlacementControls: React.FC<PlacementControlsProps> = ({
         </div>
       </div>
 
+      {showManualPlacement && <>
       {/* Scale & Room Depth */}
       <div className="space-y-2 pt-2 border-t border-slate-800">
         <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
@@ -132,6 +135,7 @@ export const PlacementControls: React.FC<PlacementControlsProps> = ({
 
       </div>
 
+      </>}
     </div>
   );
 };

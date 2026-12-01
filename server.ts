@@ -61,12 +61,6 @@ app.post('/api/scene/generate', async (req, res) => {
         res.status(400).json({ error: 'Insertion requires a furniture photo and an approved scene.' });
         return;
       }
-      const { anchor, customPoint, scaleDepth, lockGroundShadows } = furniture.settings ?? {};
-      const position = anchor === 'custom' && Number.isFinite(customPoint?.x) && Number.isFinite(customPoint?.y)
-        ? `Place the centre of the furniture footprint around ${customPoint!.x}% from the left and ${customPoint!.y}% from the top.`
-        : `Place the furniture ${anchor === 'left' || anchor === 'right' ? 'towards the ' + anchor : 'centrally'} in the scene.`;
-      const scale = scaleDepth === 'hero' ? 'Give the product a prominent foreground position.'
-        : scaleDepth === 'accent' ? 'Place the product farther back in the scene.' : 'Use a realistic scale relative to the surroundings.';
       const orientation = typeof furniture.orientation === 'string' ? furniture.orientation.trim().slice(0, 500) : '';
       const gardenView = reference.viewpoint?.trim();
       const backgroundDirection = gardenView
@@ -81,8 +75,8 @@ PRODUCT GEOMETRY IS THE TOP PRIORITY. Use the furniture in image 1 as a geometri
 ${orientation
     ? 'The user explicitly requests this change to product orientation: ' + orientation + '. Preserve all other design details.'
     : 'Preserve the furniture viewpoint exactly as photographed: the same facing direction, camera elevation, visible sides and foreshortening. Adapt the scene perspective to fit the product angle if needed. Do not rotate the product to fit the scene.'}
-${backgroundDirection} ${position} ${scale} Leave extra space around the furniture if needed to preserve its proportions.
-Rest every visible foot on the same ground plane. Integrate the product with natural light and realistic edge detail. ${lockGroundShadows ? 'Show soft, scene-matched contact shadows directly under the feet and a consistent cast shadow.' : 'Keep shadows subtle and consistent with the scene.'} Keep the gaps between slats open to the new background. Output the finished photograph.` },
+${backgroundDirection} Choose the most natural spot for the furniture in this specific view. Frame the entire product, including every foot and arm, with breathing room around its silhouette. Keep nearby foliage from hiding parts of the furniture. Adjust the camera framing or move the product on the ground to make it fit at believable scale.
+Rest every foot naturally on the ground surface, with contact and cast shadows that follow the light in this view. Render a realistic catalogue photograph with the whole furniture piece in focus from the nearest foot to the farthest edge. Preserve fine wood fibres, grain and crisp joinery. Avoid diffusion, soft-focus filters, artificial smoothing and heavy bokeh. Keep the gaps between slats open to the new background. Output the finished photograph.` },
         ],
       };
     } else if (reference?.source) {

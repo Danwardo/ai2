@@ -8,6 +8,7 @@ interface ReferenceSceneManagerProps {
   onSceneSelect: (scene: ReferenceScene | null) => void;
   settings: InsertionSettings;
   onSettingsChange: (settings: InsertionSettings) => void;
+  showManualPlacement: boolean;
   disabled?: boolean;
 }
 
@@ -16,6 +17,7 @@ export const ReferenceSceneManager: React.FC<ReferenceSceneManagerProps> = ({
   onSceneSelect,
   settings,
   onSettingsChange,
+  showManualPlacement,
   disabled
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -77,7 +79,7 @@ export const ReferenceSceneManager: React.FC<ReferenceSceneManagerProps> = ({
   };
 
   const handlePreviewClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (disabled || !previewRef.current) return;
+    if (disabled || !showManualPlacement || !previewRef.current) return;
     const rect = previewRef.current.getBoundingClientRect();
     const x = Math.max(5, Math.min(95, ((e.clientX - rect.left) / rect.width) * 100));
     const y = Math.max(10, Math.min(95, ((e.clientY - rect.top) / rect.height) * 100));
@@ -137,8 +139,8 @@ export const ReferenceSceneManager: React.FC<ReferenceSceneManagerProps> = ({
         <div className="space-y-3">
           <div 
             ref={previewRef}
-            onClick={handlePreviewClick}
-            className="relative rounded-2xl overflow-hidden border border-blue-500/30 group cursor-crosshair bg-slate-950 shadow-inner"
+            onClick={showManualPlacement ? handlePreviewClick : undefined}
+            className={`relative rounded-2xl overflow-hidden border border-blue-500/30 bg-slate-950 shadow-inner ${showManualPlacement ? 'cursor-crosshair' : ''}`}
           >
             <img 
               src={activeScene.previewUrl} 
@@ -146,8 +148,7 @@ export const ReferenceSceneManager: React.FC<ReferenceSceneManagerProps> = ({
               className="block w-full h-auto"
             />
             
-            {/* Visual Reticle / Anchor Pin */}
-            <div 
+            {showManualPlacement && <div 
               className="absolute -translate-x-1/2 -translate-y-1/2 pointer-events-none transition-all duration-200 z-10"
               style={{
                 left: `${settings.customPoint?.x ?? 50}%`,
@@ -163,21 +164,22 @@ export const ReferenceSceneManager: React.FC<ReferenceSceneManagerProps> = ({
                   Floor Anchor ({Math.round(settings.customPoint?.x ?? 50)}%, {Math.round(settings.customPoint?.y ?? 75)}%)
                 </div>
               </div>
-            </div>
+            </div>}
 
             {/* Overlay hint */}
             <div className="absolute inset-x-0 bottom-0 p-2.5 bg-gradient-to-t from-black/80 via-black/40 to-transparent flex items-center justify-between pointer-events-none">
               <span className="text-[10px] font-bold text-white truncate drop-shadow">
                 {activeScene.title}
               </span>
-              <span className="text-[9px] text-blue-300 bg-blue-950/70 border border-blue-500/30 px-2 py-0.5 rounded-full font-medium backdrop-blur-sm">
+              {showManualPlacement && <span className="text-[9px] text-blue-300 bg-blue-950/70 border border-blue-500/30 px-2 py-0.5 rounded-full font-medium backdrop-blur-sm">
                 Click to place anchor
-              </span>
+              </span>}
             </div>
           </div>
 
           {/* Anchor Quick Buttons */}
-          <div className="grid grid-cols-4 gap-1.5 pt-1">
+          <div className={`grid gap-1.5 pt-1 ${showManualPlacement ? 'grid-cols-4' : 'grid-cols-1'}`}>
+            {showManualPlacement && <>
             <button
               onClick={() => setAnchorPreset('center')}
               className={`py-1.5 px-2 rounded-xl text-[10px] font-semibold border transition-all flex items-center justify-center gap-1.5 ${
@@ -208,6 +210,7 @@ export const ReferenceSceneManager: React.FC<ReferenceSceneManagerProps> = ({
             >
               <i className="fa-solid fa-arrow-right text-[9px]"></i> Right
             </button>
+            </>}
             <button
               onClick={() => fileInputRef.current?.click()}
               className="py-1.5 px-2 rounded-xl text-[10px] font-semibold border border-slate-700/60 bg-slate-800/80 text-slate-300 hover:bg-slate-700 hover:text-white transition-all flex items-center justify-center gap-1"

@@ -57,7 +57,7 @@ const App: React.FC = () => {
     anchor: 'center',
     customPoint: { x: 50, y: 72 },
     scaleDepth: 'natural',
-    performanceSpeed: 'turbo', // Default to Turbo (1K) for lightning-fast turnaround
+    performanceSpeed: 'studio',
     lockGroundShadows: true,
   });
 
@@ -70,7 +70,7 @@ const App: React.FC = () => {
   const [actionError, setActionError] = useState('');
   const running = useRef(false);
   const compositionKey = (scene: ReferenceScene) => JSON.stringify([
-    scene.id, settings.anchor, settings.customPoint, settings.scaleDepth, settings.lockGroundShadows,
+    scene.id, insertionMode === 'cutout' ? [settings.anchor, settings.customPoint, settings.scaleDepth, settings.lockGroundShadows] : null,
     varyViewpoints, insertionMode,
     insertionMode === 'nano' ? orientation.trim() : null,
     varyViewpoints || insertionMode === 'nano' ? settings.performanceSpeed : null,
@@ -179,7 +179,7 @@ const App: React.FC = () => {
         preparedReference ??= resizeImageToMax(sceneSource, settings.performanceSpeed === 'turbo' ? 1024 : 1536);
         return preparedReference;
       };
-      const mediumPreview = settings.performanceSpeed === 'turbo' ? 1536 : 2048;
+      const turbo = settings.performanceSpeed === 'turbo';
       const key = compositionKey(scene);
 
       const processItem = async (item: ImageItem) => {
@@ -193,14 +193,17 @@ const App: React.FC = () => {
           let background = sceneSource;
           let resultUrl: string;
           if (insertionMode === 'nano') {
+            const canUseOriginal = !turbo && item.file.size <= 8 * 1024 * 1024 &&
+              ['image/jpeg', 'image/png', 'image/webp'].includes(item.file.type);
             const [reference, source] = await Promise.all([
               getReference(),
-              resizeImageToMax(item.previewUrl, mediumPreview, 0.94),
+              canUseOriginal ? fileToBase64(item.file)
+                : resizeImageToMax(item.previewUrl, turbo ? 1536 : 3072, turbo ? 0.94 : 0.98),
             ]);
             resultUrl = await generateEmptyScene(scene.description || scene.title, settings.performanceSpeed, {
               source: reference,
               viewpoint,
-            }, { source, settings, orientation: orientation.trim() });
+            }, { source, orientation: orientation.trim() });
           } else {
             const file = item.cutoutFile ?? item.file;
             const source = item.cutoutFile ? await fileToBase64(file) : item.previewUrl;
@@ -406,6 +409,7 @@ const App: React.FC = () => {
             {activeScene && <p className="text-sm text-slate-300">Scene ready. Add your furniture photos below when you’re happy with the preview.</p>}
           </form>
           <ReferenceSceneManager
+            showManualPlacement={insertionMode === 'cutout'}
             activeScene={activeScene}
             onSceneSelect={setActiveScene}
             settings={settings}
@@ -557,6 +561,7 @@ const App: React.FC = () => {
         <div className="lg:col-span-4 space-y-6">
           {/* Placement, Depth & Speed Controls */}
           <PlacementControls
+            showManualPlacement={insertionMode === 'cutout'}
             settings={settings}
             onSettingsChange={setSettings}
             disabled={busy}

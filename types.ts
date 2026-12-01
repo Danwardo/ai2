@@ -32,7 +32,6 @@ export interface InsertionSettings {
 
 export interface FurnitureInsertion {
   source: string;
-  settings: Pick<InsertionSettings, 'anchor' | 'customPoint' | 'scaleDepth' | 'lockGroundShadows'>;
   orientation?: string;
 }
 
