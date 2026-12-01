@@ -110,6 +110,112 @@ export async function getFurnitureCutout(file: File, source: string, requireTran
   return (await getCutoutFrame(file, source, requireTransparency)).canvas;
 }
 
+function matchGardenLight(
+  furniture: HTMLCanvasElement,
+  scene: CanvasRenderingContext2D,
+  x: number, y: number, width: number, height: number,
+) {
+  const sample = canvasContext(64, 48);
+  sample.context.drawImage(scene.canvas, 0, 0, 64, 48);
+  const { data } = sample.context.getImageData(0, 0, 64, 48);
+  let warmth = 0, weight = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    const [r, g, b] = [data[i], data[i + 1], data[i + 2]];
+    const brightness = (r + g + b) / 3;
+    // Favor bright, near-neutral surfaces and highlights over saturated foliage.
+    const influence = brightness > 120 && g < Math.max(r, b) * 1.12 ? brightness - 120 : 0;
+    warmth += ((r - b) / Math.max(brightness, 1)) * influence;
+    weight += influence;
+  }
+  const temperature = Math.max(-0.06, Math.min(0.10, (warmth / Math.max(weight, 1)) * 0.3));
+  const ground = (fraction: number) => {
+    const row = Math.min(scene.canvas.height - 1, Math.round(y + height + height * 0.025));
+    const column = Math.min(scene.canvas.width - 1, Math.max(0, Math.round(x + width * fraction)));
+    const patch = Math.max(1, Math.round(width * 0.025));
+    const left = Math.max(0, column - patch);
+    const top = Math.max(0, row - patch);
+    const pixels = scene.getImageData(left, top,
+      Math.min(scene.canvas.width - left, patch * 2),
+      Math.min(scene.canvas.height - top, patch * 2)).data;
+    let sum = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      sum += 0.21 * pixels[i] + 0.72 * pixels[i + 1] + 0.07 * pixels[i + 2];
+    }
+    return sum / (pixels.length / 4);
+  };
+  const leftLight = ground(0.2);
+  const rightLight = ground(0.8);
+  const exposure = (value: number) => Math.max(0.77, Math.min(1.02, 0.84 + (value - 100) * 0.0013));
+  const leftGain = exposure(leftLight);
+  const rightGain = exposure(rightLight);
+  const layer = canvasContext(furniture.width, furniture.height);
+  layer.context.drawImage(furniture, 0, 0);
+  const pixels = layer.context.getImageData(0, 0, furniture.width, furniture.height);
+
+  for (let row = 0; row < furniture.height; row++) {
+    for (let column = 0; column < furniture.width; column++) {
+      const i = (row * furniture.width + column) * 4;
+      if (!pixels.data[i + 3]) continue;
+      const gain = (leftGain + (rightGain - leftGain) * column / furniture.width) *
+        (1 - 0.07 * row / furniture.height);
+      pixels.data[i] *= gain * (1 + temperature);
+      pixels.data[i + 1] *= gain;
+      pixels.data[i + 2] *= gain * (1 - temperature);
+    }
+  }
+  layer.context.putImageData(pixels, 0, 0);
+  return { canvas: layer.canvas, pixels };
+}
+
+function addFurnitureContactShadows(
+  context: CanvasRenderingContext2D, mask: ImageData, left: number, top: number, scale: number,
+) {
+  const { width, height, data } = mask;
+  const shadow = (x: number, y: number, radiusX: number, radiusY: number, opacity: number) => {
+    context.save();
+    context.translate(left + x * scale, top + y * scale);
+    context.scale(Math.max(1, radiusX * scale), Math.max(1, radiusY * scale));
+    const gradient = context.createRadialGradient(0, 0, 0, 0, 0, 1);
+    gradient.addColorStop(0, `rgba(25, 22, 17, ${opacity})`);
+    gradient.addColorStop(0.45, `rgba(25, 22, 17, ${opacity * 0.55})`);
+    gradient.addColorStop(1, 'rgba(25, 22, 17, 0)');
+    context.fillStyle = gradient;
+    context.fillRect(-1, -1, 2, 2);
+    context.restore();
+  };
+
+  // Find the lowest opaque support independently on each side of the source silhouette.
+  const contacts: { x: number; y: number }[] = [];
+  for (const side of [0, 1]) {
+    const start = Math.floor(width * side / 2);
+    const end = Math.floor(width * (side + 1) / 2);
+    for (let y = height - 1; y >= Math.floor(height * 0.68); y--) {
+      let run = 0;
+      let found = false;
+      for (let x = start; x < end; x++) {
+        run = data[(y * width + x) * 4 + 3] >= 220 ? run + 1 : 0;
+        if (run < Math.max(3, Math.round(width * 0.009))) continue;
+        while (x + 1 < end && data[(y * width + x + 1) * 4 + 3] >= 220) {
+          x++;
+          run++;
+        }
+        contacts.push({ x: x - (run - 1) / 2, y });
+        found = true;
+        break;
+      }
+      if (found) break;
+    }
+  }
+  if (contacts.length === 2 && contacts[1].x - contacts[0].x > width * 0.22) {
+    const [a, b] = contacts;
+    shadow((a.x + b.x) / 2, (a.y + b.y) / 2 - height * 0.017,
+      (b.x - a.x) * 0.62, height * 0.065, 0.25);
+  }
+  for (const point of contacts) {
+    shadow(point.x, point.y + height * 0.006, width * 0.051, height * 0.026, 0.59);
+  }
+}
+
 export async function composeInOriginalFrame(
   foreground: Awaited<ReturnType<typeof getCutoutFrame>>,
   backgroundSource: string,
@@ -127,8 +233,13 @@ export async function composeInOriginalFrame(
   const backgroundHeight = background.naturalHeight * cover;
   context.drawImage(background, (width - backgroundWidth) / 2, (height - backgroundHeight) / 2,
     backgroundWidth, backgroundHeight);
-  context.drawImage(foreground.canvas, foreground.left * scale, foreground.top * scale,
-    foreground.canvas.width * scale, foreground.canvas.height * scale);
+  const x = foreground.left * scale;
+  const y = foreground.top * scale;
+  const furnitureWidth = foreground.canvas.width * scale;
+  const furnitureHeight = foreground.canvas.height * scale;
+  const relit = matchGardenLight(foreground.canvas, context, x, y, furnitureWidth, furnitureHeight);
+  addFurnitureContactShadows(context, relit.pixels, x, y, scale);
+  context.drawImage(relit.canvas, x, y, furnitureWidth, furnitureHeight);
   return canvas.toDataURL('image/png');
 }
 
