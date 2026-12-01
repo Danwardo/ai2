@@ -1,0 +1,75 @@
+import { PerformanceSpeed, SupportedAspectRatio } from '../types';
+
+export type { SupportedAspectRatio };
+
+export async function generateEmptyScene(
+  description: string,
+  speed: PerformanceSpeed,
+  reference?: { source: string; viewpoint: string }
+): Promise<string> {
+  const response = await fetch('/api/scene/generate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ description, speed, reference }),
+  });
+
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok || !payload.dataUrl) {
+    throw new Error(payload.error || 'No background was returned. Try generating the scene again.');
+  }
+
+  return payload.dataUrl;
+}
+
+export async function generateSeoKeywords(imageContent: string, prompt: string): Promise<string> {
+  try {
+    const response = await fetch('/api/seo/keywords', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ imageContent, prompt }),
+    });
+
+    if (!response.ok) {
+      return '';
+    }
+
+    const payload = await response.json().catch(() => ({}));
+    return typeof payload.keywords === 'string' ? payload.keywords : '';
+  } catch (error) {
+    console.error('SEO keyword generation failed:', error);
+    return '';
+  }
+}
+
+export async function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.readAsDataURL(file);
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = (error) => reject(error);
+  });
+}
+
+export function getClosestAspectRatio(width: number, height: number): SupportedAspectRatio {
+  const ratio = width / height;
+  const supported = {
+    '1:1': 1,
+    '3:4': 3 / 4,
+    '4:3': 4 / 3,
+    '9:16': 9 / 16,
+    '16:9': 16 / 9,
+  };
+
+  let closest: SupportedAspectRatio = '1:1';
+  let minDiff = Infinity;
+
+  for (const [key, value] of Object.entries(supported)) {
+    const diff = Math.abs(ratio - value);
+    if (diff < minDiff) {
+      minDiff = diff;
+      closest = key as SupportedAspectRatio;
+    }
+  }
+
+  return closest;
+}
