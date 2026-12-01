@@ -1,6 +1,6 @@
 export type ProcessStatus = 'idle' | 'processing' | 'completed' | 'error';
 
-export type SupportedAspectRatio = "1:1" | "3:4" | "4:3" | "9:16" | "16:9";
+export type SupportedAspectRatio = "1:1" | "3:2" | "2:3" | "3:4" | "4:3" | "9:16" | "16:9";
 
 export interface ImageItem {
   id: string;
@@ -33,6 +33,8 @@ export interface InsertionSettings {
 export interface FurnitureInsertion {
   source: string;
   orientation?: string;
+  backgroundOnly?: boolean;
+  aspectRatio?: SupportedAspectRatio;
 }
 
 export interface ReferenceScene {

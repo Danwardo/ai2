@@ -55,6 +55,8 @@ export function getClosestAspectRatio(width: number, height: number): SupportedA
   const ratio = width / height;
   const supported = {
     '1:1': 1,
+    '3:2': 3 / 2,
+    '2:3': 2 / 3,
     '3:4': 3 / 4,
     '4:3': 4 / 3,
     '9:16': 9 / 16,

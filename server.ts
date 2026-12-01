@@ -50,6 +50,9 @@ app.post('/api/scene/generate', async (req, res) => {
 
     const sizeMap: Record<string, string> = { turbo: '1K', studio: '2K', ultra: '4K' };
     const imageSize = sizeMap[speed] || '1K';
+    const allowedRatios = ['1:1', '3:2', '2:3', '3:4', '4:3', '9:16', '16:9'];
+    const aspectRatio = furniture?.backgroundOnly && furniture.aspectRatio && allowedRatios.includes(furniture.aspectRatio)
+      ? furniture.aspectRatio : '4:3';
     const plateInstructions =
       'Show a broad, clear section of level ground across the lower half of the frame with enough room for a chair or dining set. Use a natural camera height, straight verticals and realistic, soft light. Keep the central area empty. The scene must contain no furniture, people, product shadows, lettering or placeholders.';
 
@@ -66,11 +69,14 @@ app.post('/api/scene/generate', async (req, res) => {
       const backgroundDirection = gardenView
         ? `The approved photo identifies the garden, its style, planting, materials, light and season. Make this shot in a clearly different part of that garden: ${gardenView} The new view must have a different foreground and backdrop. Recompose the background and reveal adjacent parts of the property. A crop, minor pan or furniture swap on the original background does not satisfy this request. Choose a camera position in the new area that still matches the product's source angle.`
         : 'Keep the approved location, background and framing as close to image 2 as possible.';
+      const backgroundOnlyPrompt = `Generate a photorealistic empty garden photograph to fit image 1 exactly as framed. Image 1 fixes the camera position, height, lens perspective, horizon, and the projected positions of the furniture's feet. Image 2 is the location reference.
+${gardenView ? `Show a recognisably different area of that same garden: ${gardenView} Interpret this as a change to the surroundings in the fixed camera view from image 1.` : 'Use the garden and landmarks from image 2, with the camera framing from image 1.'}
+Replace all the original surroundings with the new garden. Keep the original furniture footprint clear and match the ground perspective to the feet in image 1. The app will put the original furniture back at the exact same coordinates. Include only plausible subtle contact and cast shadows where that furniture would meet the ground. Match the source furniture's light direction, softness, colour temperature and exposure. Keep the garden natural and in realistic focus without a glossy or cinematic look. Return only the empty garden with suitable unobstructed ground: no furniture, silhouettes, people, or placeholders. Do not zoom, crop, roll or change the perspective from image 1.`;
       contents = {
         parts: [
           { inlineData: parseDataUrl(furniture.source) },
           { inlineData: parseDataUrl(reference.source) },
-          { text: `Create one photorealistic catalogue photograph. Image 1 is the furniture source. Image 2 is the approved location. Insert exactly the furniture shown in image 1 into image 2 and discard the source photo's surroundings.
+          { text: furniture.backgroundOnly ? backgroundOnlyPrompt : `Create one photorealistic catalogue photograph. Image 1 is the furniture source. Image 2 is the approved location. Insert exactly the furniture shown in image 1 into image 2 and discard the source photo's surroundings.
 PRODUCT GEOMETRY IS THE TOP PRIORITY. Use the furniture in image 1 as a geometric template. Preserve the outside silhouette, width relative to height and depth, and the relative positions of legs, arms, seat, back and joints. For a bench, preserve the overall width-to-height ratio, the leg spacing, seat depth, arm spacing, and the number and spacing of every slat. Do not widen the bench to fill the composition. Change overall size only with uniform scaling. Match hardware, material, teak colour and grain. Keep the exact number and arrangement of pieces shown. Do not add props, redesign parts or mirror the furniture.
 ${orientation
     ? 'The user explicitly requests this change to product orientation: ' + orientation + '. Preserve all other design details.'
@@ -96,7 +102,7 @@ Rest every foot naturally on the ground surface, with contact and cast shadows t
     const response = await getGenAIClient().models.generateContent({
       model: IMAGE_MODEL_NAME,
       contents,
-      config: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: '4:3', imageSize } },
+      config: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio, imageSize } },
     });
 
     const image = response.candidates?.[0]?.content?.parts?.find((part) => part.inlineData?.data)?.inlineData;

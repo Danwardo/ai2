@@ -39,7 +39,7 @@ async function loadSegmenter() {
 }
 
 let segmenter: ReturnType<typeof loadSegmenter> | undefined;
-const cutouts = new WeakMap<File, Promise<HTMLCanvasElement>>();
+const cutouts = new WeakMap<File, ReturnType<typeof extractFurniture>>();
 
 async function extractFurniture(source: string, requireTransparency: boolean) {
   const image = await loadImage(source);
@@ -92,10 +92,10 @@ async function extractFurniture(source: string, requireTransparency: boolean) {
   const crop = canvasContext(right - left + 1, bottom - top + 1);
   crop.context.drawImage(canvas, left, top, crop.canvas.width, crop.canvas.height,
     0, 0, crop.canvas.width, crop.canvas.height);
-  return crop.canvas;
+  return { canvas: crop.canvas, left, top, width, height };
 }
 
-export function getFurnitureCutout(file: File, source: string, requireTransparency = false) {
+function getCutoutFrame(file: File, source: string, requireTransparency = false) {
   const existing = cutouts.get(file);
   if (existing) return existing;
   const pending = extractFurniture(source, requireTransparency).catch(error => {
@@ -104,6 +104,57 @@ export function getFurnitureCutout(file: File, source: string, requireTransparen
   });
   cutouts.set(file, pending);
   return pending;
+}
+
+export async function getFurnitureCutout(file: File, source: string, requireTransparency = false) {
+  return (await getCutoutFrame(file, source, requireTransparency)).canvas;
+}
+
+export async function composeInOriginalFrame(
+  foreground: Awaited<ReturnType<typeof getCutoutFrame>>,
+  backgroundSource: string,
+) {
+  const background = await loadImage(backgroundSource);
+  const scale = Math.max(background.naturalWidth, background.naturalHeight) /
+    Math.max(foreground.width, foreground.height);
+  const width = Math.max(1, Math.round(foreground.width * scale));
+  const height = Math.max(1, Math.round(foreground.height * scale));
+  const { canvas, context } = canvasContext(width, height);
+  context.imageSmoothingQuality = 'high';
+
+  const cover = Math.max(width / background.naturalWidth, height / background.naturalHeight);
+  const backgroundWidth = background.naturalWidth * cover;
+  const backgroundHeight = background.naturalHeight * cover;
+  context.drawImage(background, (width - backgroundWidth) / 2, (height - backgroundHeight) / 2,
+    backgroundWidth, backgroundHeight);
+  context.drawImage(foreground.canvas, foreground.left * scale, foreground.top * scale,
+    foreground.canvas.width * scale, foreground.canvas.height * scale);
+  return canvas.toDataURL('image/png');
+}
+
+export async function prepareOriginalFrame(file: File, originalUrl: string, override?: File) {
+  if (!override) return getCutoutFrame(file, originalUrl);
+  const [original, mask] = await Promise.all([loadImage(originalUrl), createImageBitmap(override)]);
+  try {
+    if (mask.width !== original.naturalWidth || mask.height !== original.naturalHeight) {
+      throw new Error('The cutout PNG must use the same full image dimensions as the original photo.');
+    }
+  } finally {
+    mask.close();
+  }
+  const url = URL.createObjectURL(override);
+  try {
+    const cutout = await getCutoutFrame(override, url, true);
+    const { canvas, context } = canvasContext(cutout.canvas.width, cutout.canvas.height);
+    const scale = Math.min(cutout.width / original.naturalWidth, cutout.height / original.naturalHeight);
+    context.drawImage(original, -cutout.left, -cutout.top,
+      original.naturalWidth * scale, original.naturalHeight * scale);
+    context.globalCompositeOperation = 'destination-in';
+    context.drawImage(cutout.canvas, 0, 0);
+    return { ...cutout, canvas };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 export async function composeFurniture(
