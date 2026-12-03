@@ -61,14 +61,27 @@ app.post('/api/scene/generate', async (req, res) => {
       ? furniture.aspectRatio : '4:3';
     const sceneLight = 'Follow explicit lighting and colour requests first. Otherwise preserve the reference scene’s time of day, light direction, contrast and colour palette. Keep deliberate golden glow, warm backlight, haze and luminous highlights when present or requested, including in new views. Avoid adding a default warm filter or neutralising intentional colour.';
     const lawnDetail = 'Where lawn is visible, keep the grass at believable scale with subtle variations in blade direction, length and local colour. Let texture recede with distance and soften outside the focus plane. Avoid repeated clumps, uniformly bright turf and exaggerated saturation.';
-    const plateInstructions =
-      'Show a broad, clear section of level ground across the lower half of the frame with enough room for a chair or dining set. Use a natural camera height, straight verticals and photographic exposure. Keep the central area empty. The scene must contain no furniture, people, product shadows, lettering or placeholders. ' + lawnDetail;
+    const gardenComposition = 'For garden scenes, compose an intimate photograph from inside the planting. Where appropriate, use a few softly out-of-focus leaves at one edge, a small mown clearing at the subject distance and layered mature planting behind. Let light pick out individual leaves against deeper shade. Keep a clear sightline to the subject. Follow the requested setting and lighting.';
+    const plateInstructions = 'Imagine the furniture already in its ideal spot and compose from that camera position. Photograph the setting just before the furniture is brought in. Leave enough usable space at the subject distance. Exclude furniture, people, text and placeholders. ' + gardenComposition;
 
     let contents: Parameters<GoogleGenAI['models']['generateContent']>[0]['contents'];
-    const instructions = typeof reference?.instructions === 'string' ? reference.instructions.trim() : '';
+    const instructions = reference ? reference.instructions?.trim() || '' : description || '';
     const inspiration = 'Use the location photo as visual inspiration. Imagine standing several metres away in the same place looking in a different direction. Preserve its character, materials, planting, season and light. Compose a visibly new foreground, sightline and backdrop, even for the first image. Follow the written brief for specific changes.';
-    if (furniture) {
-      const imageDataUrl = /^data:image\/(?:jpeg|png|webp);base64,/i;
+    const imageDataUrl = /^data:image\/(?:jpeg|png|webp);base64,/i;
+    if (furniture && !reference && !furniture.backgroundOnly) {
+      if (!imageDataUrl.test(furniture.source)) {
+        res.status(400).json({ error: 'A product photograph is required.' });
+        return;
+      }
+      contents = { parts: [
+        { inlineData: parseDataUrl(furniture.source) },
+        { text: `Replace the surroundings of the photographed furniture with this setting: ${description}
+Create one finished photograph. Preserve the exact product design, materials, colours, lettering and number of pieces. Integrate them with natural reflected light and directional shadows.
+For a complete product, compose a flattering view around it with room to see its surroundings. Keep its proportions and viewing angle. For a cropped or detail photograph retain the original crop, angle and focus.
+${gardenComposition}
+${furniture.orientation ? 'Requested angle: ' + furniture.orientation : ''}` },
+      ] };
+    } else if (furniture) {
       if (typeof furniture.source !== 'string' || typeof reference?.source !== 'string' ||
           !imageDataUrl.test(furniture.source) || !imageDataUrl.test(reference.source)) {
         res.status(400).json({ error: 'Insertion requires a furniture photo and an approved scene.' });
@@ -116,7 +129,7 @@ Return the edited photograph with the individual framing of photograph 1.` },
         ],
       };
     } else {
-      contents = `Generate one photorealistic, empty background plate for furniture catalogue photography.\nEnvironment: ${description}. Honour the requested lighting, colour treatment and atmosphere, including intentional golden glow. For an outdoor scene with unspecified lighting and atmosphere, use bright afternoon daylight softened by light cloud from one side, with gentle highlights and readable shadows. ${plateInstructions}`;
+      contents = `Photograph a location for a furniture editorial.\nEnvironment: ${description}. Honour the requested lighting, colour treatment and atmosphere, including intentional golden glow. For an outdoor scene with unspecified light, use low side sunlight with natural shade and gentle highlights. ${plateInstructions}`;
     }
 
     const client = getGenAIClient();
@@ -142,6 +155,7 @@ Return the edited photograph with the individual framing of photograph 1.` },
             `Compare the first source photo with the second edited photo using these rules:
 ${compositionRules}
 Reject a detail shot expanded to show more of the product, a materially shifted crop, a changed rail slope or a lost focal detail. Check visible product engraving for changed or missing lettering, including case and position. Check visible proportions, tabletop depth, leg spacing and construction. Ignore new surroundings, natural relighting and small rendering differences. Judge only visible features and accept intentional cropping.
+${reference ? '' : 'For a fully visible product allow changes in framing and margins while preserving proportions.'}
 Allow explicit product framing or orientation changes in the customer brief: ${instructions}
 Requested product angle: ${furniture.orientation?.trim() || 'match source'}
 Reply with exactly PASS if acceptable, or FIX: followed by a concrete correction. For framing errors identify which edge crossings, scale or angle to restore.`,

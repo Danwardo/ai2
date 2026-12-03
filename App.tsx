@@ -77,7 +77,10 @@ const App: React.FC = () => {
     insertionMode === 'nano' ? orientation.trim() : null,
     varyViewpoints || insertionMode === 'nano' ? settings.performanceSpeed : null,
   ]);
-  const currentKey = activeScene ? compositionKey(activeScene) : '';
+  const direct = !activeScene && insertionMode === 'nano' && !!prompt.trim();
+  const currentKey = direct
+    ? JSON.stringify(['direct', prompt.trim(), orientation.trim(), settings.performanceSpeed])
+    : activeScene ? compositionKey(activeScene) : '';
   const pendingCount = images.filter(item => item.compositionKey !== currentKey || item.status !== 'completed').length;
   const cutoutInputRef = useRef<HTMLInputElement>(null);
   const [saveFullSize, setSaveFullSize] = useState(true);
@@ -172,7 +175,7 @@ const App: React.FC = () => {
   };
 
   const runSceneAction = async (items: ImageItem[], generateOnly = false) => {
-    if (running.current || (!generateOnly && !activeScene)) return;
+    if (running.current || (!generateOnly && !currentKey)) return;
     running.current = true;
     setBusy(true);
     setActionError('');
@@ -183,15 +186,18 @@ const App: React.FC = () => {
         return;
       }
       const scene = activeScene;
-      if (!scene) return;
-      const sceneSource = scene.base64 || (scene.file ? await fileToBase64(scene.file) : await urlToBase64(scene.previewUrl));
+      const sceneSource = !scene ? '' : scene.base64 || (scene.file ? await fileToBase64(scene.file) : await urlToBase64(scene.previewUrl));
       let preparedReference: Promise<string> | undefined;
       const getReference = () => {
-        preparedReference ??= resizeImageToMax(sceneSource, settings.performanceSpeed === 'turbo' ? 1024 : 1536);
+        const keepOriginal = settings.performanceSpeed !== 'turbo' && sceneSource.length <= 8 * 1024 * 1024 &&
+          /^data:image\/(jpeg|png|webp);base64,/i.test(sceneSource);
+        preparedReference ??= keepOriginal
+          ? Promise.resolve(sceneSource)
+          : resizeImageToMax(sceneSource, settings.performanceSpeed === 'turbo' ? 1024 : 2048, 0.95);
         return preparedReference;
       };
       const turbo = settings.performanceSpeed === 'turbo';
-      const key = compositionKey(scene);
+      const key = currentKey;
 
       const processItem = async (item: ImageItem) => {
         const started = performance.now();
@@ -207,17 +213,18 @@ const App: React.FC = () => {
             const canUseOriginal = !turbo && item.file.size <= 8 * 1024 * 1024 &&
               ['image/jpeg', 'image/png', 'image/webp'].includes(item.file.type);
             const [reference, source] = await Promise.all([
-              getReference(),
+              scene ? getReference() : undefined,
               canUseOriginal ? fileToBase64(item.file)
                 : resizeImageToMax(item.previewUrl, turbo ? 1536 : 3072, turbo ? 0.94 : 0.98),
             ]);
-            resultUrl = await generateEmptyScene(scene.description || scene.title, settings.performanceSpeed, {
+            resultUrl = await generateEmptyScene(scene?.description || scene?.title || prompt.trim(), settings.performanceSpeed, reference ? {
               source: reference,
               viewpoint,
               inspiration: inspired,
               instructions: prompt.trim(),
-            }, { source, orientation: orientation.trim(), aspectRatio: item.aspectRatio });
+            } : undefined, { source, orientation: orientation.trim(), aspectRatio: item.aspectRatio });
           } else {
+            if (!scene) throw new Error("Choose a scene for cutout placement.");
             const file = item.cutoutFile ?? item.file;
             const source = item.cutoutFile ? await fileToBase64(file) : item.previewUrl;
             setProgress('Cutting out ' + item.file.name + '…');
@@ -419,6 +426,9 @@ const App: React.FC = () => {
             <textarea id="scene-description" value={prompt} onChange={event => setPrompt(event.target.value)}
               disabled={busy} rows={4} placeholder="A Cornish garden with a pale limestone terrace, olive trees and soft afternoon light"
               className="block w-full rounded-xl bg-slate-950 border border-slate-700 p-3 text-sm" />
+            {!activeScene && insertionMode === 'nano' && (
+              <p className="text-sm text-slate-300">For the original workflow, describe the setting, add furniture and choose <strong>Create photo from description</strong> below. Each photo gets its own setting. To share one location across a batch, generate or upload a scene first.</p>
+            )}
             {activeScene && insertionMode === 'nano' && (
               <>
                 <label className="flex items-center gap-2 text-sm font-semibold">
@@ -621,6 +631,7 @@ const App: React.FC = () => {
                   className="mt-2 block w-full rounded-xl border border-slate-700 bg-slate-950 p-2 text-xs" />
               </label>
             )}
+            {!direct && <>
             <label className="block text-xs font-semibold text-slate-300">
               Batch backgrounds
               <select value={varyViewpoints ? 'varied' : 'identical'} disabled={busy}
@@ -634,6 +645,7 @@ const App: React.FC = () => {
               {inspired ? (varyViewpoints ? 'Every photo gets a fresh view of the same location.' : 'Each photo draws on this reference. For a shared view, create a new background above first.') : varyViewpoints ? 'The first photo uses the approved view. Later photos move to other spots in the same garden.' : (insertionMode === 'nano' ? 'Uses the same garden view as a reference for every photo.' : 'Reuses one background image across the entire batch.')}
             </p>
 
+            </>}
           </div>
 
           {/* Export Preferences */}
@@ -690,7 +702,7 @@ const App: React.FC = () => {
           {/* Action Execution Buttons */}
           <div className="space-y-3">
             <button
-              disabled={!activeScene || !activeImage || busy}
+              disabled={!currentKey || !activeImage || busy}
               onClick={() => activeImage && runSceneAction([activeImage])}
               className="w-full py-4 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed rounded-2xl font-bold transition-all shadow-xl shadow-blue-500/20 flex items-center justify-center gap-2.5 text-sm text-white"
             >
@@ -702,13 +714,13 @@ const App: React.FC = () => {
               ) : (
                 <>
                   <i className="fa-solid fa-wand-magic-sparkles text-blue-200"></i>
-                  <span>Insert Active Item into Scene</span>
+                  <span>{direct ? 'Create photo from description' : 'Insert Active Item into Scene'}</span>
                 </>
               )}
             </button>
             
             <button
-              disabled={!activeScene || pendingCount === 0 || busy}
+              disabled={!currentKey || pendingCount === 0 || busy}
               onClick={handleBulkGenerate}
               className="w-full py-3.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed rounded-2xl font-bold transition-all border border-slate-700 flex items-center justify-center gap-2 text-xs text-slate-200"
             >
@@ -720,7 +732,7 @@ const App: React.FC = () => {
               ) : (
                 <>
                   <i className="fa-solid fa-layer-group text-blue-400"></i>
-                  <span>Place furniture in shared scene ({pendingCount})</span>
+                  <span>{direct ? 'Create individual photos' : 'Place furniture in shared scene'} ({pendingCount})</span>
                 </>
               )}
             </button>
