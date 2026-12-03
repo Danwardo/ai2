@@ -10,10 +10,10 @@ const IMAGE_MODEL_NAME = 'gemini-nano-banana-2.1';
 const TEXT_MODEL_NAME = 'gemini-4-hydrogen';
 
 // Both generation and review use the individual product photo as the framing reference.
-const compositionRules = `Use the first photograph as the composition template. Identify what crosses each of its four frame edges, the focal detail, its position and size in the frame, and the direction of the main lines.
+const compositionRules = `Identify whether the first photograph shows a complete product or an intentional crop.
 For a partial product or detail shot, preserve this exact crop. Keep the same parts crossing the same edges at similar positions. Keep everything outside the frame out of sight. Never pull back to complete a piece, centre a detail, straighten a diagonal rail or reveal extra arms, feet or slats. Preserve the amount of space above and below the subject, the focus plane and the original depth of field. An angled view down onto a seat must retain its downward perspective.
-For a fully visible product, keep it fully visible with similar framing, scale and margins. Preserve the arrangement of groups.
-Only an explicit request to reframe the product overrides its crop. A change of garden viewpoint applies to the surroundings. Emphasis on an already visible detail keeps the original crop.`;
+For a complete product or set, choose a fresh position and scale that fit the usable ground. Move the whole group further into the scene and reduce it uniformly when needed. Leave visible ground around it. Preserve the arrangement, proportions and relative sizes. Keep foreground foliage outside the product outline. All visible supports must meet the same ground plane at their respective depths.
+Only an explicit request to reframe a detail overrides its crop. A change of garden viewpoint applies to the surroundings. Emphasis on an already visible detail keeps the original crop.`;
 
 function getGenAIClient(): GoogleGenAI {
   return new GoogleGenAI({
@@ -60,8 +60,8 @@ app.post('/api/scene/generate', async (req, res) => {
     const aspectRatio = furniture?.aspectRatio && allowedRatios.includes(furniture.aspectRatio)
       ? furniture.aspectRatio : '4:3';
     const sceneLight = 'Follow explicit lighting and colour requests first. Otherwise preserve the reference scene’s time of day, light direction, contrast and colour palette. Keep deliberate golden glow, warm backlight, haze and luminous highlights when present or requested, including in new views. Avoid adding a default warm filter or neutralising intentional colour.';
-    const lawnDetail = 'Where lawn is visible, keep the grass at believable scale with subtle variations in blade direction, length and local colour. Let texture recede with distance and soften outside the focus plane. Avoid repeated clumps, uniformly bright turf and exaggerated saturation.';
-    const gardenComposition = 'For garden scenes, compose an intimate photograph from inside the planting. Where appropriate, use a few softly out-of-focus leaves at one edge, a small mown clearing at the subject distance and layered mature planting behind. Let light pick out individual leaves against deeper shade. Keep a clear sightline to the subject. Follow the requested setting and lighting.';
+    const lawnDetail = 'On lawns, retain the fine irregular texture of short mown turf across light and shade. At the feet, grass and wood share the same focus. Show small overlapping blades, subtle mowing direction and occasional fine dry tips. Preserve texture through cast shadows and let it diminish naturally with distance. Avoid fuzzy mats, smeared patches and repeated tufts.';
+    const gardenComposition = 'For garden scenes, compose an intimate photograph from inside the planting. Where appropriate, use a few softly out-of-focus leaves at one edge, a small mown clearing at the subject distance and layered mature planting behind. Let light pick out individual leaves against deeper shade. Keep foreground leaves at the outer edges, clear of the furniture and its feet. Follow the requested setting and lighting.';
     const plateInstructions = 'Imagine the furniture already in its ideal spot and compose from that camera position. Photograph the setting just before the furniture is brought in. Leave enough usable space at the subject distance. Exclude furniture, people, text and placeholders. ' + gardenComposition;
 
     let contents: Parameters<GoogleGenAI['models']['generateContent']>[0]['contents'];
@@ -77,7 +77,8 @@ app.post('/api/scene/generate', async (req, res) => {
         { inlineData: parseDataUrl(furniture.source) },
         { text: `Replace the surroundings of the photographed furniture with this setting: ${description}
 Create one finished photograph. Preserve the exact product design, materials, colours, lettering and number of pieces. Integrate them with natural reflected light and directional shadows.
-For a complete product, compose a flattering view around it with room to see its surroundings. Keep its proportions and viewing angle. For a cropped or detail photograph retain the original crop, angle and focus.
+${compositionRules}
+${lawnDetail}
 ${gardenComposition}
 ${furniture.orientation ? 'Requested angle: ' + furniture.orientation : ''}` },
       ] };
@@ -101,19 +102,19 @@ Replace all the original surroundings with the new garden. Keep the original fur
         parts: [
           { inlineData: parseDataUrl(furniture.source) },
           { inlineData: parseDataUrl(reference.source) },
-          { text: furniture.backgroundOnly ? backgroundOnlyPrompt : `Edit photograph 1 in place. Replace its surroundings using photograph 2 as the location reference. Return one realistic photograph.
+          { text: furniture.backgroundOnly ? backgroundOnlyPrompt : `Photograph the furniture from image 1 at the location in image 2. Return one realistic photograph.
 ${compositionRules}
 Preserve all visible product geometry, proportions, construction, hardware, surface finish and grain from photograph 1. Match the number and spacing of visible slats, joints and supports. For tables match the projected depth and width of the top. Keep engraving sharp and identical in wording, case, punctuation, line breaks, letter shapes, spacing, size and angle on the wood.
 ${orientation ? 'Apply this requested product orientation while retaining the composition as closely as possible: ' + orientation : 'Keep the source camera height, tilt, facing direction and foreshortening.'}
 Location guidance: ${backgroundDirection}
-Adapt the location to the source framing. A close-up may show only a small, softly focused part of the garden. Replace the surroundings through every gap. Exclude furniture, lettering and logos from photograph 2. Keep the original focal detail clear.
+For complete sets choose a clear patch large enough for the entire footprint. Place the rear pieces on the receding ground with credible perspective. Preserve fine surface detail from the location wherever it remains visible. For detail shots adapt the setting to the crop. A close-up may show only a small, softly focused part of the garden. Replace the surroundings through every gap. Exclude furniture, lettering and logos from photograph 2. Keep the original focal detail clear.
 Use photograph 1 for optical focus. Match where sharpness falls away towards and behind the focal plane. Apply that same falloff to the new surroundings, including every opening between slats. For a full view retain the source depth and natural garden detail. For a partial view match the separation around the visible furniture. For engraving or joinery close-ups keep the focal detail crisp and let the surroundings recede as softly as in the source. Preserve natural differences in focus along angled surfaces.
 Use photograph 2 for scene lighting. ${sceneLight}
 Make furniture and surroundings share one exposure. Follow the scene's light direction and softness across individual surfaces. Preserve grain, pores and small imperfections. In warm backlight keep the warm edge light, reflected fill and quieter shaded faces. Retain highlight detail and avoid artificial HDR, sharpening halos and plastic smoothing.
 Where ground is visible beneath a seat or tabletop, shade it according to the overhead structure even when feet are outside the crop. Match cast shadows to nearby objects. Add tight contact shadows only at visible contact points. On turf let a few blades overlap visible feet. ${lawnDetail}
 Customer instructions take priority over suggested garden positions. Empty-scene directions apply to the background only.
 ${instructions}
-Return the edited photograph with the individual framing of photograph 1.` },
+Return one integrated photograph.` },
         ],
       };
     } else if (reference?.source) {
@@ -154,8 +155,8 @@ Return the edited photograph with the individual framing of photograph 1.` },
             { inlineData: { data: image.data, mimeType: image.mimeType || 'image/png' } },
             `Compare the first source photo with the second edited photo using these rules:
 ${compositionRules}
-Reject a detail shot expanded to show more of the product, a materially shifted crop, a changed rail slope or a lost focal detail. Check visible product engraving for changed or missing lettering, including case and position. Check visible proportions, tabletop depth, leg spacing and construction. Ignore new surroundings, natural relighting and small rendering differences. Judge only visible features and accept intentional cropping.
-${reference ? '' : 'For a fully visible product allow changes in framing and margins while preserving proportions.'}
+For partial or detail shots reject expansion to a whole product, materially shifted crops, changed rail slopes or lost focal details. Check visible product engraving for changed or missing lettering, including case and position. Check visible proportions, tabletop depth, leg spacing and construction. Ignore new surroundings, natural relighting and small rendering differences. Judge only visible features and accept intentional cropping.
+For complete products accept repositioning and uniform scale changes. Reject clearly floating supports, implausible ground contact or foreground plants obscuring significant parts of the product. Allow natural overlap within the set and a few blades at the feet.
 Allow explicit product framing or orientation changes in the customer brief: ${instructions}
 Requested product angle: ${furniture.orientation?.trim() || 'match source'}
 Reply with exactly PASS if acceptable, or FIX: followed by a concrete correction. For framing errors identify which edge crossings, scale or angle to restore.`,

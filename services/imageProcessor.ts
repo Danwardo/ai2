@@ -152,7 +152,9 @@ export async function encodeCatalogueImage(source: string, maxWidth = Infinity, 
   ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
   const targetBytes = Math.max(240000, canvas.width * canvas.height * 0.14);
   let encoded: Blob | null = null;
-  for (const quality of [0.88, 0.82, 0.76]) {
+  const fullSize = maxWidth === Infinity && maxHeight === Infinity;
+  const qualities = fullSize ? [0.92, 0.88] : [0.88, 0.82, 0.76];
+  for (const quality of qualities) {
     encoded = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/webp', quality));
     if (!encoded) throw new Error('Could not encode the catalogue image.');
     if (encoded.size <= targetBytes || encoded.type !== 'image/webp') break;
