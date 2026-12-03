@@ -2,7 +2,11 @@ export type ProcessStatus = 'idle' | 'processing' | 'completed' | 'error';
 
 export type SupportedAspectRatio = "1:1" | "3:2" | "2:3" | "3:4" | "4:3" | "9:16" | "16:9";
 
+export type Engine = 'original' | 'hybrid' | 'current';
+export type PhotoResult = Pick<ImageItem, 'status' | 'resultUrl' | 'seoKeywords' | 'processingTimeMs' | 'compositionKey' | 'backgroundUrl' | 'error' | 'model'>;
 export interface ImageItem {
+  model?: string;
+  versions?: Partial<Record<Engine | 'cutout', PhotoResult>>;
   id: string;
   file: File;
   previewUrl: string;
@@ -38,6 +42,7 @@ export interface FurnitureInsertion {
 }
 
 export interface ReferenceScene {
+  model?: string;
   id: string;
   title: string;
   previewUrl: string;

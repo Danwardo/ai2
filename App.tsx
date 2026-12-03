@@ -1,3 +1,4 @@
+import type { Engine } from './types';
 import React, { useState, useRef } from 'react';
 import ReferenceSceneManager from './components/ReferenceSceneManager';
 import PlacementControls from './components/PlacementControls';
@@ -62,6 +63,20 @@ const App: React.FC = () => {
   });
 
   const [insertionMode, setInsertionMode] = useState<'nano' | 'cutout'>('nano');
+  const [engine, setEngine] = useState<Engine>('original');
+  const selected = insertionMode === 'cutout' ? 'cutout' : engine;
+  // Keep one result per method per upload. Switching never starts a paid request.
+  const switchMethod = (next: Engine | 'cutout') => {
+    if (busy || next === selected) return;
+    setImages(items => items.map(item => {
+      const { status, resultUrl, seoKeywords, processingTimeMs, compositionKey, backgroundUrl, error, model, versions, ...source } = item;
+      const saved = { status, resultUrl, seoKeywords, processingTimeMs, compositionKey, backgroundUrl, error, model };
+      return { ...source, ...(versions?.[next] ?? { status: 'idle' as const, resultUrl: null }),
+        versions: { ...versions, [selected]: saved, [next]: undefined } };
+    }));
+    if (next !== 'cutout') setEngine(next);
+    setInsertionMode(next === 'cutout' ? 'cutout' : 'nano');
+  };
   const [orientation, setOrientation] = useState('');
   const [varyViewpoints, setVaryViewpoints] = useState(true);
   const [useInspiration, setUseInspiration] = useState(false);
@@ -161,11 +176,13 @@ const App: React.FC = () => {
       inspiration: true,
       instructions: description,
     } : undefined;
-    const base64 = await generateEmptyScene(description, settings.performanceSpeed, reference);
+    let model = '';
+    const base64 = await generateEmptyScene(description, settings.performanceSpeed, reference, undefined,
+      insertionMode === 'cutout' ? 'current' : engine, value => { model = value; });
     setUseInspiration(false);
     const scene: ReferenceScene = {
       id: crypto.randomUUID(),
-      title: 'Generated background',
+      title: 'Generated background', model,
       description,
       previewUrl: base64,
       base64,
@@ -209,6 +226,7 @@ const App: React.FC = () => {
           const viewpoint = varyViewpoints ? gardenSpot(index) : '';
           let background = sceneSource;
           let resultUrl: string;
+          let model = '';
           if (insertionMode === 'nano') {
             const canUseOriginal = !turbo && item.file.size <= 8 * 1024 * 1024 &&
               ['image/jpeg', 'image/png', 'image/webp'].includes(item.file.type);
@@ -222,7 +240,7 @@ const App: React.FC = () => {
               viewpoint,
               inspiration: inspired,
               instructions: prompt.trim(),
-            } : undefined, { source, orientation: orientation.trim(), aspectRatio: item.aspectRatio });
+            } : undefined, { source, orientation: orientation.trim(), aspectRatio: item.aspectRatio }, engine, value => { model = value; });
           } else {
             if (!scene) throw new Error("Choose a scene for cutout placement.");
             const file = item.cutoutFile ?? item.file;
@@ -253,7 +271,7 @@ const App: React.FC = () => {
           resultUrl = await encodeCatalogueImage(resultUrl);
           const seoKeywords = useSeoNaming ? await namePhoto(resultUrl, index) : '';
           setImages(prev => prev.map(img => img.id === item.id ? {
-            ...img, status: 'completed', resultUrl, seoKeywords, backgroundUrl: background,
+            ...img, status: 'completed', model, resultUrl, seoKeywords, backgroundUrl: background,
             compositionKey: key, processingTimeMs: performance.now() - started,
           } : img));
         } catch (error) {
@@ -576,6 +594,19 @@ const App: React.FC = () => {
 
         {/* Center Column: Interactive Visual Compositor & Inspector */}
         <div className="lg:col-span-5 space-y-6">
+          {activeImage?.resultUrl && activeImage.compositionKey === currentKey && insertionMode === 'nano' &&
+            (['original', 'current', 'hybrid'] as const).map(other => {
+              const saved = activeImage.versions?.[other];
+              if (!saved?.resultUrl || saved.compositionKey !== currentKey) return null;
+              const names = { original: 'Original', current: 'Previous', hybrid: 'Original instructions on newer model' };
+              return <details key={other} className="rounded-xl border border-slate-700 p-3 text-sm">
+                <summary className="cursor-pointer">Compare {names[engine]} with {names[other]}</summary>
+                <div className="mt-3 grid grid-cols-2 gap-2">
+                  {[[names[engine], activeImage.resultUrl, activeImage.model], [names[other], saved.resultUrl, saved.model]].map(([name,url,model]) =>
+                    <figure key={name}><img src={url} alt={name}/><figcaption>{name} · {model}</figcaption></figure>)}
+                </div>
+              </details>;
+            })}
           <ImageViewer
             onDownload={() => activeImage && downloadImages([activeImage])}
             canDownload={canDownload}
@@ -617,12 +648,28 @@ const App: React.FC = () => {
             <label className="block text-xs font-semibold text-slate-300">
               Insertion method
               <select value={insertionMode} disabled={busy}
-                onChange={event => setInsertionMode(event.target.value === 'cutout' ? 'cutout' : 'nano')}
+                onChange={event => switchMethod(event.target.value === 'cutout' ? 'cutout' : engine)}
                 className="mt-2 block w-full rounded-xl border border-slate-700 bg-slate-950 p-2 text-xs">
                 <option value="nano">Nano Banana scene insertion</option>
                 <option value="cutout">Exact cutout</option>
               </select>
             </label>
+            {insertionMode === 'nano' && <>
+              <label className="block text-xs font-semibold text-slate-300">
+                Generation engine
+                <select value={engine} disabled={busy} onChange={e => switchMethod(e.target.value as Engine)}
+                  className="mt-2 block w-full rounded-xl border border-slate-700 bg-slate-950 p-2 text-xs">
+                  <option value="original">Original · recommended</option>
+                  <option value="current">Previous · detailed instructions and review</option>
+                  <option value="hybrid">Compare · original instructions on newer model</option>
+                </select>
+              </label>
+              <p className="text-xs text-slate-400">Keep the same scene and generate once with each engine to compare. Switch here to view or download each result until you reload. Each generation uses API credit.</p>
+              {engine !== 'current' && <p className="text-xs text-slate-400">Single pass. Check proportions and engraving before publishing.</p>}
+              {activeScene?.model && <p className="text-xs text-slate-400">Scene model · {activeScene.model}</p>}
+              {activeImage?.resultUrl && <p className="text-xs text-slate-300">Photo model · {activeImage.model}
+                {engine === 'original' && activeImage.model === 'gemini-nano-banana-2.1' && ' (original model unavailable, original instructions retained)'}</p>}
+            </>}
             {insertionMode === 'nano' && (
               <label className="block text-xs font-semibold text-slate-300">
                 Change furniture angle (optional)
@@ -754,3 +801,4 @@ const App: React.FC = () => {
 };
 
 export default App;
+

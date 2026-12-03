@@ -1,4 +1,4 @@
-import { FurnitureInsertion, PerformanceSpeed, SupportedAspectRatio } from '../types';
+import { Engine, FurnitureInsertion, PerformanceSpeed, SupportedAspectRatio } from '../types';
 
 export type { SupportedAspectRatio };
 
@@ -6,12 +6,14 @@ export async function generateEmptyScene(
   description: string,
   speed: PerformanceSpeed,
   reference?: { source: string; viewpoint: string; inspiration?: boolean; instructions?: string },
-  furniture?: FurnitureInsertion
+  furniture?: FurnitureInsertion,
+  engine: Engine = "current",
+  onModel?: (model: string) => void
 ): Promise<string> {
   const response = await fetch('/api/scene/generate', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ description, speed, reference, furniture }),
+    body: JSON.stringify({ engine, description, speed, reference, furniture }),
   });
 
   const payload = await response.json().catch(() => ({}));
@@ -19,6 +21,7 @@ export async function generateEmptyScene(
     throw new Error(payload.error || 'No background was returned. Try generating the scene again.');
   }
 
+  if (payload.model) onModel?.(payload.model);
   return payload.dataUrl;
 }
 
@@ -76,3 +79,4 @@ export function getClosestAspectRatio(width: number, height: number): SupportedA
 
   return closest;
 }
+

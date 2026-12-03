@@ -163,3 +163,4 @@ export async function encodeCatalogueImage(source: string, maxWidth = Infinity, 
   const result = await fileToBase64(new File([encoded], 'catalogue', { type: encoded.type }));
   return scale === 1 && source.length < result.length ? source : result;
 }
+

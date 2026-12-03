@@ -1,3 +1,4 @@
+import { originalBrief } from './services/originalEngine.ts';
 import path from 'node:path';
 import express from 'express';
 import { GoogleGenAI } from '@google/genai';
@@ -42,7 +43,8 @@ function parseDataUrl(dataUrl: string): { data: string; mimeType: string } {
 
 app.post('/api/scene/generate', async (req, res) => {
   try {
-    const { description, speed = 'turbo', reference, furniture } = req.body as {
+    const { engine = 'original', description, speed = 'turbo', reference, furniture } = req.body as {
+      engine?: string;
       description?: string;
       speed?: 'turbo' | 'studio' | 'ultra';
       reference?: { source: string; viewpoint: string; inspiration?: boolean; instructions?: string };
@@ -59,6 +61,38 @@ app.post('/api/scene/generate', async (req, res) => {
     const allowedRatios = ['1:1', '3:2', '2:3', '3:4', '4:3', '9:16', '16:9'];
     const aspectRatio = furniture?.aspectRatio && allowedRatios.includes(furniture.aspectRatio)
       ? furniture.aspectRatio : '4:3';
+    if (engine !== 'current' && !furniture?.backgroundOnly) {
+      const inputs = [furniture?.source, reference?.source].filter((x): x is string => x !== undefined);
+      if ((furniture && !furniture.source) || (reference && !reference.source) ||
+          inputs.some(x => typeof x !== 'string' || !/^data:image\/(jpeg|png|webp);base64,/i.test(x))) {
+        res.status(400).json({ error: 'Please supply valid product and scene photographs.' });
+        return;
+      }
+      const { text, systemInstruction } = originalBrief(description || '', reference, furniture);
+      const client = getGenAIClient();
+      const generate = (model: string) => client.models.generateContent({
+        model, contents: { parts: [...inputs.map(x => ({ inlineData: parseDataUrl(x) })), { text }] },
+        config: { systemInstruction, imageConfig: { aspectRatio, imageSize } },
+      });
+      let model = engine === 'hybrid' ? IMAGE_MODEL_NAME : 'gemini-3.1-flash-image';
+      let response;
+      try {
+        response = await generate(model);
+      } catch (err) {
+        const e = err as { status?: number; message?: string };
+        if (model === IMAGE_MODEL_NAME || !(e.status === 404 ||
+          (e.status === 400 && /model.*(unavailable|not found|not supported|deprecated|retired)/i.test(e.message || '')))) throw err;
+        model = IMAGE_MODEL_NAME;
+        response = await generate(model);
+      }
+      const image = response.candidates?.[0]?.content?.parts?.find(p => p.inlineData?.data)?.inlineData;
+      if (!image?.data) {
+        res.status(502).json({ error: 'No photograph returned. Try again or select the previous engine.' });
+        return;
+      }
+      res.json({ model, dataUrl: `data:${image.mimeType || 'image/png'};base64,${image.data}` });
+      return;
+    }
     const sceneLight = 'Follow explicit lighting and colour requests first. Otherwise preserve the reference scene’s time of day, light direction, contrast and colour palette. Keep deliberate golden glow, warm backlight, haze and luminous highlights when present or requested, including in new views. Avoid adding a default warm filter or neutralising intentional colour.';
     const lawnDetail = 'On lawns, retain the fine irregular texture of short mown turf across light and shade. At the feet, grass and wood share the same focus. Show small overlapping blades, subtle mowing direction and occasional fine dry tips. Preserve texture through cast shadows and let it diminish naturally with distance. Avoid fuzzy mats, smeared patches and repeated tufts.';
     const gardenComposition = 'For garden scenes, compose an intimate photograph from inside the planting. Where appropriate, use a few softly out-of-focus leaves at one edge, a small mown clearing at the subject distance and layered mature planting behind. Let light pick out individual leaves against deeper shade. Keep foreground leaves at the outer edges, clear of the furniture and its feet. Follow the requested setting and lighting.';
@@ -176,7 +210,7 @@ Reply with exactly PASS if acceptable, or FIX: followed by a concrete correction
           continue;
         }
       }
-      res.json({ dataUrl: `data:${image.mimeType || 'image/png'};base64,${image.data}` });
+      res.json({ model: IMAGE_MODEL_NAME, dataUrl: `data:${image.mimeType || 'image/png'};base64,${image.data}` });
       return;
     }
   } catch (err: unknown) {
@@ -261,3 +295,4 @@ async function startServer() {
 }
 
 startServer();
+
