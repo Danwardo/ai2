@@ -171,15 +171,8 @@ app.post('/api/seo/keywords', async (req, res) => {
       return;
     }
 
-    const systemInstruction = `You are an SEO Marketing Expert specialized in product photography.
-Your task is to identify the main subject of an image and pair it with the context of a new background environment.
-
-RULES:
-1. Generate exactly 10 descriptive words or short phrases.
-2. Join them with hyphens (kebab-case).
-3. FOCUS on the subject first, then the setting, then the mood.
-4. Ensure it's optimized for search (e.g. "modern-picnic-table-oak-wood-sunny-park-outdoor-lifestyle-high-res-furniture").
-5. RETURN ONLY the kebab-case string. No preamble or explanation.`;
+    const systemInstruction = `Write one short British English filename for this finished furniture photograph.
+Start with the specific product type and recognisable design or material. Add a distinctive visible feature of this particular scene, such as a lavender border, stone terrace or shaded lawn. Use the suggested emphasis only when visible. For a detail shot name the visible detail. Never transcribe personal engravings, invent dimensions or include generic marketing words. Return only 5 to 10 lowercase words joined with hyphens, without an extension.`;
 
     const { data, mimeType } = parseDataUrl(imageContent);
     const result = await getGenAIClient().models.generateContent({
@@ -191,7 +184,7 @@ RULES:
             mimeType,
           },
         },
-        `MAIN SUBJECT: Identify the object/person in this image.\nNEW CONTEXT: "${prompt || ''}".\nTASK: Combine the Subject and Context into 10 SEO-optimized keywords.`,
+        `Suggested emphasis: ${prompt || 'setting'}. Describe the supplied image.`,
       ],
       config: {
         systemInstruction,
@@ -201,10 +194,11 @@ RULES:
     const text = result.text || '';
     const keywords = text
       .trim()
-      .replace(/\s+/g, '-')
-      .replace(/[^\w-]/g, '')
       .toLowerCase()
+      .replace(/\.(webp|png|jpe?g)\b/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
       .split('-')
+      .filter(Boolean)
       .slice(0, 10)
       .join('-');
 

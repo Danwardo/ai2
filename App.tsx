@@ -81,8 +81,10 @@ const App: React.FC = () => {
   const pendingCount = images.filter(item => item.compositionKey !== currentKey || item.status !== 'completed').length;
   const cutoutInputRef = useRef<HTMLInputElement>(null);
   const [saveFullSize, setSaveFullSize] = useState(true);
-  const [saveWebSize, setSaveWebSize] = useState(false);
-  const [useSeoNaming, setUseSeoNaming] = useState(false);
+  const [saveWebSize, setSaveWebSize] = useState(true);
+  const [useSeoNaming, setUseSeoNaming] = useState(true);
+  const [exporting, setExporting] = useState(false);
+  const canDownload = !exporting && (saveFullSize || saveWebSize);
   
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -242,9 +244,7 @@ const App: React.FC = () => {
             resultUrl = await composeFurniture(cutout, background, settings);
           }
           resultUrl = await encodeCatalogueImage(resultUrl);
-          const seoKeywords = useSeoNaming
-            ? await generateSeoKeywords(await resizeImageToMax(resultUrl, 1024), scene.description || scene.title)
-            : '';
+          const seoKeywords = useSeoNaming ? await namePhoto(resultUrl, index) : '';
           setImages(prev => prev.map(img => img.id === item.id ? {
             ...img, status: 'completed', resultUrl, seoKeywords, backgroundUrl: background,
             compositionKey: key, processingTimeMs: performance.now() - started,
@@ -293,45 +293,53 @@ const App: React.FC = () => {
       : item));
   };
 
-  const handleDownloadAll = async () => {
-    const completed = images.filter(img => img.resultUrl && img.compositionKey === currentKey);
-    if (completed.length === 0 || (!saveFullSize && !saveWebSize)) return;
-
-    let downloadCounter = 0;
-    for (let i = 0; i < completed.length; i++) {
-       const img = completed[i];
-       
-       if (saveFullSize) {
-         const extension = imageFileExtension(img.resultUrl!);
-         const filename = useSeoNaming 
-           ? generateSeoFilename(img.seoKeywords || "", img.file.name, i, false).replace(/\.jpg$/, "." + extension)
-           : `in-scene-${img.file.name.replace(/\.[^/.]+$/, "")}.${extension}`;
-         
-         triggerDownload(img.resultUrl!, filename, downloadCounter++);
-       }
-
-       if (saveWebSize) {
-         try {
-           const webUrl = await encodeCatalogueImage(img.resultUrl!, 1920, 1080);
-           const filename = useSeoNaming 
-             ? generateSeoFilename(img.seoKeywords || "", img.file.name, i, true).replace(/\.jpg$/, "." + imageFileExtension(webUrl))
-             : `in-scene-${img.file.name.replace(/\.[^/.]+$/, "")}-web.${imageFileExtension(webUrl)}`;
-           
-           triggerDownload(webUrl, filename, downloadCounter++);
-         } catch (e) {
-           console.error("Failed to resize image for web:", e);
-         }
-       }
+  const namePhoto = async (url: string, index: number) => {
+    const cues = ['setting or surface', 'planting or surroundings', 'product detail and viewpoint', 'light or architecture'];
+    try {
+      return await generateSeoKeywords(await resizeImageToMax(url, 1024), cues[index % cues.length]);
+    } catch {
+      return '';
     }
   };
 
-  const triggerDownload = (url: string, filename: string, delayIndex: number) => {
-    setTimeout(() => {
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = filename;
-      link.click();
-    }, delayIndex * 350);
+  const downloadImages = async (items: ImageItem[]) => {
+    if (!canDownload) return;
+    setExporting(true);
+    setActionError('');
+    const warnings: string[] = [];
+    try {
+      for (const item of items) {
+        const url = item.resultUrl;
+        if (!url || item.compositionKey !== currentKey) continue;
+        const index = images.findIndex(image => image.id === item.id);
+        let keywords = item.seoKeywords || '';
+        if (useSeoNaming && !keywords) {
+          keywords = await namePhoto(url, index);
+          if (keywords) {
+            setImages(prev => prev.map(image => image.id === item.id && image.resultUrl === url
+              ? { ...image, seoKeywords: keywords } : image));
+          } else {
+            warnings.push('Used original filename for ' + item.file.name + ' because SEO naming was unavailable.');
+          }
+        }
+        for (const web of [false, true]) {
+          if (web ? !saveWebSize : !saveFullSize) continue;
+          try {
+            const data = web ? await encodeCatalogueImage(url, 1920, 1080) : url;
+            const link = document.createElement('a');
+            link.href = data;
+            link.download = generateSeoFilename(useSeoNaming ? keywords : '', item.file.name, index, web, imageFileExtension(data));
+            link.click();
+            await new Promise(resolve => setTimeout(resolve, 350));
+          } catch {
+            warnings.push('Could not prepare the ' + (web ? 'web' : 'full') + ' copy of ' + item.file.name);
+          }
+        }
+      }
+    } finally {
+      setActionError(warnings.join(' '));
+      setExporting(false);
+    }
   };
 
   const removeImage = (id: string, e: React.MouseEvent) => {
@@ -388,8 +396,8 @@ const App: React.FC = () => {
               <i className="fa-solid fa-plus text-blue-400"></i> Import Furniture
             </button>
             <button 
-              onClick={handleDownloadAll}
-              disabled={images.filter(img => img.resultUrl && img.compositionKey === currentKey).length === 0}
+              onClick={() => downloadImages(images)}
+              disabled={!canDownload || images.filter(img => img.resultUrl && img.compositionKey === currentKey).length === 0}
               className="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed rounded-xl text-xs font-bold transition-all shadow-lg shadow-blue-500/25 flex items-center gap-2 text-white"
             >
               <i className="fa-solid fa-cloud-arrow-down"></i> Export Composites
@@ -559,6 +567,9 @@ const App: React.FC = () => {
         {/* Center Column: Interactive Visual Compositor & Inspector */}
         <div className="lg:col-span-5 space-y-6">
           <ImageViewer
+            onDownload={() => activeImage && downloadImages([activeImage])}
+            canDownload={canDownload}
+            downloadLabel={exporting ? 'Preparing downloads…' : saveFullSize && saveWebSize ? 'Download both sizes' : 'Download image'}
             activeImage={activeImage?.resultUrl && activeImage.compositionKey !== currentKey
               ? { ...activeImage, status: 'idle', resultUrl: null }
               : activeImage || null}
@@ -657,7 +668,7 @@ const App: React.FC = () => {
                   <span className="text-[10px] font-bold">Web 1080p</span>
                   {saveWebSize && <i className="fa-solid fa-check text-[9px] text-blue-400"></i>}
                 </div>
-                <span className="text-[8px] text-slate-500 block">1920x1080</span>
+                <span className="text-[8px] text-slate-500 block">Up to 1920 × 1080</span>
               </button>
 
               <button

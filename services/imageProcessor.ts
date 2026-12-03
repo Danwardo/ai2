@@ -124,10 +124,11 @@ export function slugify(text: string): string {
     .replace(/-+$/, '');       // Trim - from end
 }
 
-export function generateSeoFilename(keywords: string, originalName: string, index: number, isWeb: boolean): string {
-  const base = keywords || originalName.split('.')[0];
-  const suffix = isWeb ? '-web' : '-full';
-  return `${base}-${index + 1}${suffix}.jpg`;
+export function generateSeoFilename(keywords: string, originalName: string, index: number, isWeb: boolean, extension = 'jpg'): string {
+  const slug = slugify(keywords);
+  const original = originalName.replace(/\.[^.]+$/, '');
+  const base = slug ? `${slug}-${index + 1}` : `in-scene-${original}`;
+  return `${base}-${isWeb ? 'web' : 'full'}.${extension}`;
 }
 
 export function imageFileExtension(dataUrl: string): 'jpg' | 'webp' | 'png' {

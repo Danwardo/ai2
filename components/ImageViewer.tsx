@@ -1,10 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { ImageItem, ReferenceScene } from '../types';
-import { imageFileExtension } from '../services/imageProcessor';
+
 
 interface ImageViewerProps {
   activeImage: ImageItem | null;
   activeScene: ReferenceScene | null;
+  onDownload: () => void;
+  canDownload: boolean;
+  downloadLabel: string;
   onRetry: () => void;
   onSelectPrompt: () => void;
   onUploadClick: () => void;
@@ -14,6 +17,9 @@ export const ImageViewer: React.FC<ImageViewerProps> = ({
   activeImage,
   activeScene,
   onRetry,
+  onDownload,
+  canDownload,
+  downloadLabel,
   onUploadClick
 }) => {
   const [sliderPos, setSliderPos] = useState<number>(50);
@@ -314,13 +320,11 @@ export const ImageViewer: React.FC<ImageViewerProps> = ({
             </span>
           </div>
 
-          <a
-            href={activeImage.resultUrl!}
-            download={`scene-composite-${activeImage.file.name.replace(/\.[^/.]+$/, "")}.${imageFileExtension(activeImage.resultUrl!)}`}
+          <button type="button" onClick={onDownload} disabled={!canDownload}
             className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white rounded-xl text-xs font-bold transition-all border border-slate-700 flex items-center gap-1.5"
           >
-            <i className="fa-solid fa-download text-blue-400"></i> Download Image
-          </a>
+            <i className="fa-solid fa-download text-blue-400"></i> {downloadLabel}
+          </button>
         </div>
       )}
     </div>
