@@ -10,7 +10,7 @@ PRODUCT FIDELITY:
 - Do not add, remove or duplicate pieces. Never add furniture that is not in image 1, and never complete a piece that is cropped in image 1.
 
 FRAMING:
-- Complete product or set: photograph it as a real lifestyle shot. The product takes up roughly half the frame width, with visible ground on every side and planting around and behind it. Keep the viewing angle and camera height of image 1. Scale the whole group uniformly and keep its arrangement.
+- Complete product or set: photograph it as a real lifestyle shot from further back than image 1. The product takes up roughly half the frame width, with visible ground on every side and planting around and behind it. Keep the viewing angle and camera height of image 1. Scale the whole group uniformly and keep its arrangement.
 - Close-up, detail or intentional crop: keep the exact crop, size and position of image 1.
 
 BEDDING IN:
@@ -20,13 +20,14 @@ BEDDING IN:
 - Nearby plants may overlap the outer edges of the furniture slightly where natural, never hiding significant parts.
 
 PHOTOGRAPHIC LOOK:
-- A natural camera photograph with gentle contrast and true-to-life colour. Product sharp, background gently soft. Optionally frame with softly blurred foliage at one edge of the picture, clear of the furniture.
-- No HDR look, oversaturation, over-sharpening, glowing halos or painterly texture.`;
+- An unedited photograph from a full-frame camera: clean air, natural contrast with real dark shadows, true-to-life colour and normal saturation. Product sharp, background gently soft. Optionally frame with softly blurred foliage at one edge of the picture, clear of the furniture.
+- No haze, bloom, glow, light leaks, sun flare, diffusion filter, HDR tone-mapping, lifted shadows, oversaturation, over-sharpening, halos or painterly texture, even in sunny scenes. If the location reference has these, do not copy them.`;
 
 export function originalBrief(description: string, reference?: {
   viewpoint: string; inspiration?: boolean; instructions?: string
 }, product?: FurnitureInsertion) {
-  const notes = [reference?.instructions, 'Keep the requested or existing lighting, including intentional golden glow.']
+  // Only pass lighting the customer asked for. A default "golden glow" line made every image hazy.
+  const notes = [reference?.instructions, 'Natural daylight unless lighting is requested above. Clear air without haze or glow.']
     .filter(Boolean).join('\n');
   if (!product) {
     const location = !reference ? description
@@ -44,8 +45,12 @@ export function originalBrief(description: string, reference?: {
 Use image 2 for the location, planting, materials, season and light. Ignore and exclude any furniture, props or lettering in image 2.
 ${reference.viewpoint ? 'Show a different part of the same property: ' + reference.viewpoint : ''}`
     : `Photograph exactly the furniture in image 1 naturally placed in this setting: ${description}`;
+  const framing = `FRAMING AND BLENDING (most important):
+- If image 1 shows a complete product or set, step the camera back several metres compared with image 1. The whole group must fill only 45 to 60 percent of the frame width, with its top well below the top edge, lawn or paving visible in front of it, and garden on both sides. Never let any piece touch or cross a frame edge.
+- If image 1 is a close-up or intentional crop, keep that crop instead.
+- Build the scene around the furniture so it looks photographed there: same light direction, colour and softness on the wood as on nearby plants; shadows under seats and tables; feet settled into the ground; nearby planting at the same focus. It must not look cut out and pasted in.`;
   return {
     systemInstruction: originalSystem,
-    text: [task, angle, notes, 'Return one photorealistic photograph.'].join('\n'),
+    text: [task, framing, angle, notes, 'Return one photorealistic photograph.'].join('\n'),
   };
 }
