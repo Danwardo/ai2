@@ -8,7 +8,9 @@
     "start": "node server.ts",
     "build": "vite build",
     "lint": "tsc --noEmit",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --experimental-strip-types --test tests/prompts.test.mjs",
+    "batch-test": "tsx scripts/batch-test.ts"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",

@@ -1,4 +1,5 @@
-import { originalBrief } from './services/originalEngine.ts';
+import { generateOriginal } from './services/originalGenerate.ts';
+import { finalImage } from './services/modelResponse.ts';
 import path from 'node:path';
 import express from 'express';
 import { GoogleGenAI } from '@google/genai';
@@ -9,8 +10,6 @@ app.use(express.json({ limit: '50mb' }));
 
 const IMAGE_MODEL_NAME = 'gemini-nano-banana-2.1';
 const TEXT_MODEL_NAME = 'gemini-4-hydrogen';
-// Nano Banana Pro: the model the app was built on. GA id first, then the preview id.
-const PRO_IMAGE_MODELS = ['gemini-3-pro-image', 'gemini-3-pro-image-preview'];
 
 // Both generation and review use the individual product photo as the framing reference.
 const compositionRules = `Identify whether the first photograph shows a complete product or an intentional crop.
@@ -70,29 +69,10 @@ app.post('/api/scene/generate', async (req, res) => {
         res.status(400).json({ error: 'Please supply valid product and scene photographs.' });
         return;
       }
-      const { text, systemInstruction } = originalBrief(description || '', reference, furniture);
-      const client = getGenAIClient();
-      const generate = (model: string) => client.models.generateContent({
-        model, contents: { parts: [...inputs.map(x => ({ inlineData: parseDataUrl(x) })), { text }] },
-        config: { systemInstruction, imageConfig: { aspectRatio, imageSize } },
+      const { model, image } = await generateOriginal(getGenAIClient(), {
+        engine: engine === 'hybrid' ? 'hybrid' : 'original',
+        description: description || '', imageSize, aspectRatio, reference, furniture,
       });
-      // The original app ran on Nano Banana Pro. Fall back down the list only if a model is unavailable.
-      const models = engine === 'hybrid' ? [IMAGE_MODEL_NAME] : [...PRO_IMAGE_MODELS, IMAGE_MODEL_NAME];
-      let model = models[0];
-      let response;
-      for (let i = 0; ; i++) {
-        model = models[i];
-        try {
-          response = await generate(model);
-          break;
-        } catch (err) {
-          const e = err as { status?: number; message?: string };
-          const unavailable = e.status === 404 ||
-            (e.status === 400 && /model.*(unavailable|not found|not supported|deprecated|retired)/i.test(e.message || ''));
-          if (!unavailable || i === models.length - 1) throw err;
-        }
-      }
-      const image = response.candidates?.[0]?.content?.parts?.find(p => p.inlineData?.data)?.inlineData;
       if (!image?.data) {
         res.status(502).json({ error: 'No photograph returned. Try again or select the previous engine.' });
         return;
@@ -183,7 +163,7 @@ Return one integrated photograph.` },
         contents,
         config: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio, imageSize } },
       });
-      const image = response.candidates?.[0]?.content?.parts?.find(part => part.inlineData?.data)?.inlineData;
+      const image = finalImage(response);
       if (!image?.data) {
         res.status(502).json({ error: 'No image was returned. Please retry this item.' });
         return;

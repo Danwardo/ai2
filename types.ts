@@ -17,6 +17,8 @@ export interface ImageItem {
   seoKeywords?: string;
   processingTimeMs?: number;
   cutoutFile?: File;
+  /** Longest side of the uploaded photo in pixels. */
+  longEdge?: number;
   compositionKey?: string;
   backgroundUrl?: string;
 }
@@ -43,6 +45,8 @@ export interface FurnitureInsertion {
 
 export interface ReferenceScene {
   model?: string;
+  /** Set when the scene is a finished product photo (the February master method). */
+  sourceItemId?: string;
   id: string;
   title: string;
   previewUrl: string;

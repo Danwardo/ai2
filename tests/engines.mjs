@@ -18,8 +18,10 @@ test('original, previous, same-model comparison and unavailable model fallback',
       res.statusCode = failure;
       return res.end(JSON.stringify({error:{code:failure,message:'test failure'}}));
     }
-    const part = req.url.includes('hydrogen') ? {text:'PASS'} : {inlineData:{mimeType:'image/png',data:'YQ=='}};
-    res.end(JSON.stringify({candidates:[{content:{parts:[part]}}]}));
+    // Image models return an interim thought image first; the app must use the final one.
+    const parts = req.url.includes('hydrogen') ? [{text:'PASS'}]
+      : [{thought:true,inlineData:{mimeType:'image/png',data:'ZHJhZnQ='}},{inlineData:{mimeType:'image/png',data:'YQ=='}}];
+    res.end(JSON.stringify({candidates:[{content:{parts}}]}));
   }).listen(0,'127.0.0.1');
   await once(mock,'listening');
   t.after(()=>mock.close());
@@ -39,14 +41,16 @@ test('original, previous, same-model comparison and unavailable model fallback',
     return fetch(url,{method:'POST',headers:{'content-type':'application/json'},
       body:JSON.stringify({engine,description:'garden',speed:'studio',reference,furniture,...extra})});
   }
-  assert.equal((await run()).status,200);
+  const first = await run();
+  assert.equal(first.status,200);
+  assert.equal((await first.json()).dataUrl,'data:image/png;base64,YQ==');
   assert.equal(calls.length,1);
   assert.match(calls[0].url,/gemini-3-pro-image:/);
   const original=calls[0].body;
-  assert.match(JSON.stringify(original.systemInstruction),/BEDDING IN/);
+  assert.match(JSON.stringify(original.systemInstruction),/precise photo compositor/);
   assert.deepEqual(original.generationConfig.imageConfig,{aspectRatio:'3:4',imageSize:'2K'});
-  for(const term of ['golden sunset','beside the wall','engraved lettering','intentional crop','45 to 60 percent']) assert.ok(JSON.stringify(original).includes(term));
-  assert.doesNotMatch(JSON.stringify(original),/mown turf|depth of field|golden glow/);
+  for(const term of ['golden sunset','spirit of image 2','engraving','Do not change any other part of the photograph']) assert.ok(JSON.stringify(original).includes(term));
+  assert.doesNotMatch(JSON.stringify(original),/mown turf|golden glow|photorealistic|4K|lush/i);
   await run('hybrid');
   assert.match(calls[0].url,/nano-banana/);
   assert.deepEqual(calls[0].body,original);
@@ -56,7 +60,7 @@ test('original, previous, same-model comparison and unavailable model fallback',
   await run('original',{reference:null});
   assert.equal(calls[0].body.contents[0].parts.length,2);
   await run('original',{furniture:null});
-  assert.match(JSON.stringify(calls[0]),/empty setting/);
+  assert.match(JSON.stringify(calls[0]),/Leave clear ground/);
   failure=404;
   assert.equal((await (await run()).json()).model,'gemini-nano-banana-2.1');
   assert.equal(calls.length,3);

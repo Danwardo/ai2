@@ -86,9 +86,9 @@ const App: React.FC = () => {
   const [progress, setProgress] = useState('');
   const [actionError, setActionError] = useState('');
   const running = useRef(false);
-  const compositionKey = (scene: ReferenceScene) => JSON.stringify([
+  const compositionKey = (scene: ReferenceScene, sceneInspired = inspired) => JSON.stringify([
     scene.id, insertionMode === 'cutout' ? [settings.anchor, settings.customPoint, settings.scaleDepth, settings.lockGroundShadows] : null,
-    varyViewpoints, insertionMode, inspired, insertionMode === 'nano' ? prompt.trim() : null,
+    varyViewpoints, insertionMode, sceneInspired, insertionMode === 'nano' ? prompt.trim() : null,
     insertionMode === 'nano' ? orientation.trim() : null,
     varyViewpoints || insertionMode === 'nano' ? settings.performanceSpeed : null,
   ]);
@@ -113,10 +113,10 @@ const App: React.FC = () => {
     const newItems: ImageItem[] = await Promise.all(
       files.map(async (file) => {
         const url = URL.createObjectURL(file);
-        const aspectRatio = await new Promise<SupportedAspectRatio>((resolve) => {
+        const { aspectRatio, longEdge } = await new Promise<{ aspectRatio: SupportedAspectRatio; longEdge?: number }>((resolve) => {
           const img = new Image();
-          img.onload = () => resolve(getClosestAspectRatio(img.width, img.height));
-          img.onerror = () => resolve("1:1");
+          img.onload = () => resolve({ aspectRatio: getClosestAspectRatio(img.width, img.height), longEdge: Math.max(img.width, img.height) });
+          img.onerror = () => resolve({ aspectRatio: "1:1" });
           img.src = url;
         });
 
@@ -126,6 +126,7 @@ const App: React.FC = () => {
           previewUrl: url,
           resultUrl: null,
           aspectRatio,
+          longEdge,
           status: 'idle' as const,
         };
       })
@@ -167,9 +168,67 @@ const App: React.FC = () => {
     }
   };
 
+  // Send the real photo file whenever possible: no resizing or re-compression before the model sees it.
+  const prepareSource = (item: ImageItem) => {
+    const turbo = settings.performanceSpeed === 'turbo';
+    const canUseOriginal = !turbo && item.file.size <= 8 * 1024 * 1024 &&
+      ['image/jpeg', 'image/png', 'image/webp'].includes(item.file.type);
+    return canUseOriginal ? fileToBase64(item.file)
+      : resizeImageToMax(item.previewUrl, turbo ? 1536 : 3072, turbo ? 0.94 : 0.98);
+  };
+
+  // SEO naming runs alongside the next photo instead of holding up the batch.
+  const nameInBackground = (id: string, url: string, index: number) => {
+    if (!useSeoNaming) return;
+    void namePhoto(url, index).then(seoKeywords => {
+      if (seoKeywords) setImages(prev => prev.map(img => img.id === id && img.resultUrl === url ? { ...img, seoKeywords } : img));
+    });
+  };
+
+  // The February method: the shared scene is a finished photo. The selected product photo is edited into
+  // the described setting, and that result becomes the location every other photo is matched to.
+  const buildSceneFromPhoto = async (description: string) => {
+    const item = images.find(img => img.id === activeId) ?? images[0];
+    if (!item) throw new Error('Add a furniture photo first. The scene is built from your real photo so it keeps its camera, light and focus.');
+    const index = images.findIndex(img => img.id === item.id);
+    const started = performance.now();
+    setImages(prev => prev.map(img => img.id === item.id ? { ...img, status: 'processing', error: null, resultUrl: null } : img));
+    try {
+      const reference = inspired && activeScene ? {
+        source: await resizeImageToMax(activeScene.base64 || activeScene.previewUrl, 2048, 0.95),
+        viewpoint: '',
+        inspiration: true,
+        instructions: description,
+      } : undefined;
+      let model = '';
+      const result = await generateEmptyScene(description, settings.performanceSpeed, reference,
+        { source: await prepareSource(item), orientation: orientation.trim(), aspectRatio: item.aspectRatio },
+        engine, value => { model = value; });
+      const scene: ReferenceScene = {
+        id: crypto.randomUUID(),
+        title: 'Scene from ' + item.file.name.replace(/\.[^.]+$/, ''),
+        model, description, previewUrl: result, base64: result, sourceItemId: item.id,
+      };
+      setUseInspiration(false);
+      setActiveScene(scene);
+      setActiveId(item.id);
+      setImages(prev => prev.map(img => img.id === item.id ? {
+        ...img, status: 'completed', model, resultUrl: result, seoKeywords: '', backgroundUrl: undefined,
+        compositionKey: compositionKey(scene, false), processingTimeMs: performance.now() - started,
+      } : img));
+      nameInBackground(item.id, result, index);
+      return scene;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'The scene could not be created.';
+      setImages(prev => prev.map(img => img.id === item.id ? { ...img, status: 'error', error: message } : img));
+      throw error;
+    }
+  };
+
   const buildScene = async () => {
     const description = prompt.trim();
     if (!description && !inspired) throw new Error('Describe the background or choose an empty scene first.');
+    if (insertionMode === 'nano' && engine !== 'current') return buildSceneFromPhoto(description);
     const reference = inspired && activeScene ? {
       source: await resizeImageToMax(activeScene.base64 || activeScene.previewUrl, 1536),
       viewpoint: '',
@@ -213,7 +272,6 @@ const App: React.FC = () => {
           : resizeImageToMax(sceneSource, settings.performanceSpeed === 'turbo' ? 1024 : 2048, 0.95);
         return preparedReference;
       };
-      const turbo = settings.performanceSpeed === 'turbo';
       const key = currentKey;
 
       const processItem = async (item: ImageItem) => {
@@ -228,12 +286,9 @@ const App: React.FC = () => {
           let resultUrl: string;
           let model = '';
           if (insertionMode === 'nano') {
-            const canUseOriginal = !turbo && item.file.size <= 8 * 1024 * 1024 &&
-              ['image/jpeg', 'image/png', 'image/webp'].includes(item.file.type);
             const [reference, source] = await Promise.all([
               scene ? getReference() : undefined,
-              canUseOriginal ? fileToBase64(item.file)
-                : resizeImageToMax(item.previewUrl, turbo ? 1536 : 3072, turbo ? 0.94 : 0.98),
+              prepareSource(item),
             ]);
             resultUrl = await generateEmptyScene(scene?.description || scene?.title || prompt.trim(), settings.performanceSpeed, reference ? {
               source: reference,
@@ -270,11 +325,11 @@ const App: React.FC = () => {
           }
           // Keep the model's full-resolution output untouched; only the web copy is compressed on download.
           if (insertionMode === 'cutout') resultUrl = await encodeCatalogueImage(resultUrl);
-          const seoKeywords = useSeoNaming ? await namePhoto(resultUrl, index) : '';
           setImages(prev => prev.map(img => img.id === item.id ? {
-            ...img, status: 'completed', model, resultUrl, seoKeywords, backgroundUrl: background,
+            ...img, status: 'completed', model, resultUrl, seoKeywords: '', backgroundUrl: background,
             compositionKey: key, processingTimeMs: performance.now() - started,
           } : img));
+          nameInBackground(item.id, resultUrl, index);
         } catch (error) {
           const message = error instanceof Error ? error.message : 'Furniture placement failed.';
           setImages(prev => prev.map(img => img.id === item.id
@@ -290,7 +345,7 @@ const App: React.FC = () => {
         const runWorker = async () => {
           for (const item of queue) await processItem(item);
         };
-        await Promise.all(Array.from({ length: Math.min(2, items.length) }, runWorker));
+        await Promise.all(Array.from({ length: Math.min(3, items.length) }, runWorker));
       } else {
         for (const item of items) {
           setActiveId(item.id);
@@ -445,9 +500,9 @@ const App: React.FC = () => {
             <textarea id="scene-description" value={prompt} onChange={event => setPrompt(event.target.value)}
               disabled={busy} rows={4} placeholder="A Cornish garden with a pale limestone terrace, olive trees and soft afternoon light"
               className="block w-full rounded-xl bg-slate-950 border border-slate-700 p-3 text-sm" />
-            {!activeScene && insertionMode === 'nano' && (
-              <p className="text-sm text-slate-300">For the original workflow, describe the setting, add furniture and choose <strong>Create photo from description</strong> below. Each photo gets its own setting. To share one location across a batch, generate or upload a scene first.</p>
-            )}
+            {!activeScene && insertionMode === 'nano' && (engine === 'current'
+              ? <p className="text-sm text-slate-300">Describe the setting and generate a scene, or upload a location photo. Furniture is then placed into that scene.</p>
+              : <p className="text-sm text-slate-300">Describe the setting, select your widest furniture photo and choose <strong>Create scene from selected photo</strong>. Only the background of that real photo is replaced, so it keeps the camera, light and focus. Once you approve it, every other photo is matched to that location.</p>)}
             {activeScene && insertionMode === 'nano' && (
               <>
                 <label className="flex items-center gap-2 text-sm font-semibold">
@@ -463,12 +518,15 @@ const App: React.FC = () => {
             )}
             <button type="submit" disabled={busy || (!prompt.trim() && !inspired)}
               className="rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold disabled:opacity-40">
-              {busy && progress === 'Generating background…' ? progress : inspired ? 'Create a new background from this photo' : activeScene ? 'Generate another scene' : 'Generate scene'}
+              {busy && progress === 'Generating background…' ? progress
+                : insertionMode === 'nano' && engine !== 'current'
+                  ? (activeScene ? 'Create a new scene from selected photo' : 'Create scene from selected photo')
+                  : inspired ? 'Create a new background from this photo' : activeScene ? 'Generate another scene' : 'Generate scene'}
             </button>
             {busy && progress === 'Generating background…' &&
-              <p role="status" className="text-xs text-slate-400">Creating your background with Nano Banana.</p>}
+              <p role="status" className="text-xs text-slate-400">{insertionMode === 'nano' && engine !== 'current' ? 'Replacing the background of your selected photo.' : 'Creating your background with Nano Banana.'}</p>}
             {actionError && <p role="alert" className="text-sm text-red-300">{actionError}</p>}
-            {activeScene && <p className="text-sm text-slate-300">{inspired ? 'Insert furniture directly below, or use the button above to replace the reference with a new empty scene.' : 'Scene ready. Add your furniture photos below.'}</p>}
+            {activeScene && <p className="text-sm text-slate-300">{inspired ? 'Insert furniture directly below, or use the button above to replace the reference with a new scene.' : activeScene.sourceItemId ? 'Scene ready. Happy with it? Place the rest of your photos in this scene below. Not quite right? Create a new one.' : 'Scene ready. Add your furniture photos below.'}</p>}
           </form>
           <ReferenceSceneManager
             showManualPlacement={insertionMode === 'cutout'}
@@ -526,6 +584,11 @@ const App: React.FC = () => {
                     <p className="text-xs font-semibold text-slate-200 truncate">
                       {img.file.name}
                     </p>
+                    {img.longEdge !== undefined && img.longEdge < 2400 && (
+                      <p className="text-[9px] text-amber-300" title="The model keeps the detail it is given. A full-size camera original gives sharper grain and edges.">
+                        Small photo ({img.longEdge}px). Use the camera original for sharper results.
+                      </p>
+                    )}
                     <div className="flex items-center gap-1.5 mt-1">
                       {img.status === 'completed' && (
                         <span className="text-[9px] font-bold text-green-400 flex items-center gap-1">
@@ -666,7 +729,7 @@ const App: React.FC = () => {
                 </select>
               </label>
               <p className="text-xs text-slate-400">Keep the same scene and generate once with each engine to compare. Switch here to view or download each result until you reload. Each generation uses API credit.</p>
-              {engine !== 'current' && <p className="text-xs text-slate-400">Single pass. Check proportions and engraving before publishing.</p>}
+              {engine !== 'current' && <p className="text-xs text-slate-400">One request per photo. Only the background of your real photo is replaced.</p>}
               {activeScene?.model && <p className="text-xs text-slate-400">Scene model · {activeScene.model}</p>}
               {activeImage?.resultUrl && <p className="text-xs text-slate-300">Photo model · {activeImage.model}
                 {engine === 'original' && activeImage.model === 'gemini-nano-banana-2.1' && ' (Nano Banana Pro unavailable, original instructions retained)'}</p>}
@@ -685,12 +748,14 @@ const App: React.FC = () => {
               <select value={varyViewpoints ? 'varied' : 'identical'} disabled={busy}
                 onChange={event => setVaryViewpoints(event.target.value === 'varied')}
                 className="mt-2 block w-full rounded-xl border border-slate-700 bg-slate-950 p-2 text-xs">
-                <option value="varied">Different spots in the same garden</option>
+                <option value="varied">{insertionMode === 'nano' && engine !== 'current' ? 'Let each photo\'s angle show more of the garden' : 'Different spots in the same garden'}</option>
                 <option value="identical">{inspired ? 'Follow my instructions for every photo' : insertionMode === 'nano' ? 'Use approved garden view' : 'Identical background'}</option>
               </select>
             </label>
             <p className="text-xs text-slate-400">
-              {inspired ? (varyViewpoints ? 'Every photo gets a fresh view of the same location.' : 'Each photo draws on this reference. For a shared view, create a new background above first.') : varyViewpoints ? 'The first photo uses the approved view. Later photos move to other spots in the same garden.' : (insertionMode === 'nano' ? 'Uses the same garden view as a reference for every photo.' : 'Reuses one background image across the entire batch.')}
+              {insertionMode === 'nano' && engine !== 'current' && !inspired
+                ? (varyViewpoints ? 'Each photo keeps its own camera angle and may show a neighbouring part of the same garden.' : 'Each photo keeps its own camera angle and shows the approved view of the garden.')
+                : inspired ? (varyViewpoints ? 'Every photo gets a fresh view of the same location.' : 'Each photo draws on this reference. For a shared view, create a new background above first.') : varyViewpoints ? 'The first photo uses the approved view. Later photos move to other spots in the same garden.' : (insertionMode === 'nano' ? 'Uses the same garden view as a reference for every photo.' : 'Reuses one background image across the entire batch.')}
             </p>
 
             </>}
@@ -751,7 +816,8 @@ const App: React.FC = () => {
           <div className="space-y-3">
             <button
               disabled={!currentKey || !activeImage || busy}
-              onClick={() => activeImage && runSceneAction([activeImage])}
+              onClick={() => activeImage && (activeImage.id === activeScene?.sourceItemId && insertionMode === 'nano'
+                ? runSceneAction([], true) : runSceneAction([activeImage]))}
               className="w-full py-4 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed rounded-2xl font-bold transition-all shadow-xl shadow-blue-500/20 flex items-center justify-center gap-2.5 text-sm text-white"
             >
               {activeImage?.status === 'processing' ? (
@@ -762,7 +828,9 @@ const App: React.FC = () => {
               ) : (
                 <>
                   <i className="fa-solid fa-wand-magic-sparkles text-blue-200"></i>
-                  <span>{direct ? 'Create photo from description' : 'Insert Active Item into Scene'}</span>
+                  <span>{direct ? 'Create photo from description'
+                    : activeImage?.id === activeScene?.sourceItemId && insertionMode === 'nano' ? 'Recreate scene from this photo'
+                    : 'Insert Active Item into Scene'}</span>
                 </>
               )}
             </button>

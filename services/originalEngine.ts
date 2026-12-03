@@ -1,56 +1,64 @@
 import type { FurnitureInsertion } from '../types.ts';
 
-// The Original engine: Nano Banana Pro with short, plain instructions.
-// Complete products are photographed into the scene at a natural size (like the reference parasol shot),
-// while detail shots and intentional crops keep their exact framing.
-const originalSystem = `You are a professional garden furniture photographer and retoucher. You photograph the exact product from image 1 on location.
+/*
+ * The Original engine: the February method.
+ *
+ * Why February looked real: the model never invented a whole photograph. It edited the real product
+ * photo and replaced only what was behind the furniture. The camera, lens blur, grain, colour and light
+ * all stayed those of a real camera, so the new background had to match them. The shared location for a
+ * batch was itself one of those edits (the first finished photo), never a text-to-image "empty scene".
+ *
+ * Things that made later versions look fake, and are deliberately absent here:
+ * - generating an empty garden from text and then fitting furniture into it (stock, over-crisp greenery)
+ * - asking the model to pull back and re-place the set (it redraws every chair and the whole scene)
+ * - aesthetic words such as photorealistic, 4K, professional, golden glow, lush (they push a glossy look)
+ * - lists of looks to avoid (they put those looks into the prompt)
+ */
+const system = `You are a precise photo compositor. You change the background of a real photograph and keep the photograph itself.
 
-PRODUCT FIDELITY:
-- The furniture must stay faithful to image 1: design, proportions, number and spacing of slats, joinery, hardware, wood grain, colour, fabric and any engraved lettering.
-- Do not add, remove or duplicate pieces. Never add furniture that is not in image 1, and never complete a piece that is cropped in image 1.
-
-FRAMING:
-- Complete product or set: photograph it as a real lifestyle shot from further back than image 1. The product takes up roughly half the frame width, with visible ground on every side and planting around and behind it. Keep the viewing angle and camera height of image 1. Scale the whole group uniformly and keep its arrangement.
-- Close-up, detail or intentional crop: keep the exact crop, size and position of image 1.
-
-BEDDING IN:
-- The furniture sits in the scene, not on top of it. Feet rest on the same ground plane with soft contact shadows. On lawn, a few grass blades overlap the feet.
-- Cast shadows follow the scene's light direction. Light colour and reflected green from the surroundings fall naturally on the wood.
-- Furniture and surroundings share one exposure, white balance, focus and grain.
-- Nearby plants may overlap the outer edges of the furniture slightly where natural, never hiding significant parts.
-
-PHOTOGRAPHIC LOOK:
-- An unedited photograph from a full-frame camera: clean air, natural contrast with real dark shadows, true-to-life colour and normal saturation. Product sharp, background gently soft. Optionally frame with softly blurred foliage at one edge of the picture, clear of the furniture.
-- No haze, bloom, glow, light leaks, sun flare, diffusion filter, HDR tone-mapping, lifted shadows, oversaturation, over-sharpening, halos or painterly texture, even in sunny scenes. If the location reference has these, do not copy them.`;
+1. Keep the furniture exactly as photographed: shape, proportions, slats, joints, fixings, grain, colour, wear and any engraving. Keep its size and position in the frame. Do not move, zoom, crop, redraw or tidy it.
+2. Keep the camera: the same viewpoint, height, tilt, horizon, lens and framing. Show the new surroundings from exactly this camera.
+3. Keep the light: the furniture keeps its own highlights and shadows, and the new surroundings are lit by the same light, with the same direction, softness, colour and time of day. Only if the brief asks for different light, relight the furniture and surroundings together and keep every product detail.
+4. Keep the optics: the same focus and background blur, grain, colour grade, contrast and saturation as the photograph, so the result reads as one untouched frame from the same camera.
+5. Keep the ground the furniture stands on, with its real contact shadows, wherever it suits the new setting. A lawn may be made healthy and evenly mown, keeping its real light, shadows and texture. If the setting needs a different surface, rebuild it under the furniture with the same contact shadows under every foot.
+6. Add no furniture, people or props, and never complete a piece that the frame cuts off.`;
 
 export function originalBrief(description: string, reference?: {
   viewpoint: string; inspiration?: boolean; instructions?: string
 }, product?: FurnitureInsertion) {
-  // Only pass lighting the customer asked for. A default "golden glow" line made every image hazy.
-  const notes = [reference?.instructions, 'Natural daylight unless lighting is requested above. Clear air without haze or glow.']
-    .filter(Boolean).join('\n');
+  const setting = (reference ? reference.instructions : description)?.trim() || '';
+
   if (!product) {
-    const location = !reference ? description
-      : 'Photograph a visibly different spot at the same property. Use the reference for its character, materials and light. ' + (reference.viewpoint || '');
+    // Only used when there is no product photo to build around (not the recommended path).
     return {
       systemInstruction: undefined,
-      text: 'Photograph this empty setting with space for furniture. Exclude people, furniture and lettering.\n' + location + '\n' + notes,
+      text: `An unretouched daylight photograph taken with a full-frame camera at standing height: ${setting || 'a garden'}. Leave clear ground in the middle for furniture. No people, furniture or text.`,
     };
   }
-  const angle = product.orientation?.trim()
-    ? `Requested angle: ${product.orientation.trim()}. Change only the viewing angle; keep every product detail identical.`
-    : 'Keep the photographed product angle.';
-  const task = reference
-    ? `Photograph exactly the furniture in image 1 naturally placed in the location from image 2.
-Use image 2 for the location, planting, materials, season and light. Ignore and exclude any furniture, props or lettering in image 2.
-${reference.viewpoint ? 'Show a different part of the same property: ' + reference.viewpoint : ''}`
-    : `Photograph exactly the furniture in image 1 naturally placed in this setting: ${description}`;
-  const framing = `FRAMING AND BLENDING (most important):
-- If image 1 shows a complete product or set, step the camera back several metres compared with image 1. The whole group must fill only 45 to 60 percent of the frame width, with its top well below the top edge, lawn or paving visible in front of it, and garden on both sides. Never let any piece touch or cross a frame edge.
-- If image 1 is a close-up or intentional crop, keep that crop instead.
-- Build the scene around the furniture so it looks photographed there: same light direction, colour and softness on the wood as on nearby plants; shadows under seats and tables; feet settled into the ground; nearby planting at the same focus. It must not look cut out and pasted in.`;
-  return {
-    systemInstruction: originalSystem,
-    text: [task, framing, angle, notes, 'Return one photorealistic photograph.'].join('\n'),
-  };
+
+  const lines: string[] = [];
+  if (!reference) {
+    lines.push(`Replace only the background of this photograph with: ${setting}.`);
+  } else if (reference.inspiration) {
+    lines.push('Image 1 is the product photograph. Image 2 is a location photo to use as inspiration.');
+    lines.push('Replace only the background of image 1 with a location in the spirit of image 2: the same kind of planting, materials and season, seen from image 1\'s camera.');
+    lines.push('Do not copy any furniture, parasols or props from image 2.');
+    if (setting) lines.push(`Setting notes: ${setting}`);
+  } else {
+    lines.push('Image 1 is the product photograph. Image 2 is the approved location for this batch.');
+    lines.push('Replace only the background of image 1 with the location in image 2, seen from image 1\'s camera position and angle, as if both photos were taken minutes apart in the same place.');
+    lines.push('From image 2 take only the place itself: its lawn, paving, planting, walls, trees and season. Do not copy any furniture, parasols or props from image 2.');
+    if (reference.viewpoint) lines.push('Image 1\'s camera may face a neighbouring part of the same garden, so show whatever part of that place this angle would naturally see.');
+    if (setting) lines.push(`Setting notes: ${setting}`);
+  }
+
+  const angle = product.orientation?.trim();
+  if (angle) {
+    lines.push(`Requested change to the furniture: ${angle}. Apply only this change and keep every product detail identical.`);
+  } else {
+    lines.push('Keep the furniture, its size, position and crop, and the camera exactly as they are.');
+  }
+  lines.push('Do not change any other part of the photograph.');
+
+  return { systemInstruction: system, text: lines.join('\n') };
 }
