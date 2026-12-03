@@ -58,8 +58,7 @@ const App: React.FC = () => {
     anchor: 'center',
     customPoint: { x: 50, y: 72 },
     scaleDepth: 'natural',
-    // The original app always rendered at 4K.
-    performanceSpeed: 'ultra',
+    performanceSpeed: 'studio',
     lockGroundShadows: true,
   });
 

@@ -43,10 +43,10 @@ test('original, previous, same-model comparison and unavailable model fallback',
   assert.equal(calls.length,1);
   assert.match(calls[0].url,/gemini-3-pro-image:/);
   const original=calls[0].body;
-  assert.match(JSON.stringify(original.systemInstruction),/PERFECT SPATIAL LOCK/);
+  assert.match(JSON.stringify(original.systemInstruction),/BEDDING IN/);
   assert.deepEqual(original.generationConfig.imageConfig,{aspectRatio:'3:4',imageSize:'2K'});
-  for(const term of ['golden sunset','beside the wall','engraved lettering','CROP and SUBJECT SIZE']) assert.ok(JSON.stringify(original).includes(term));
-  assert.doesNotMatch(JSON.stringify(original),/mown turf|out-of-focus/);
+  for(const term of ['golden sunset','beside the wall','engraved lettering','intentional crop']) assert.ok(JSON.stringify(original).includes(term));
+  assert.doesNotMatch(JSON.stringify(original),/mown turf|depth of field/);
   await run('hybrid');
   assert.match(calls[0].url,/nano-banana/);
   assert.deepEqual(calls[0].body,original);

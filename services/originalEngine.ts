@@ -1,18 +1,27 @@
 import type { FurnitureInsertion } from '../types.ts';
 
-// Restored from the February app (migrated_prompt_history), which ran on Nano Banana Pro at 4K.
-// Its key idea is a spatial lock: the product keeps the exact size, position, crop and camera
-// angle of the source photo, so the model only paints new surroundings and never redraws the piece.
-const originalSystem = `You are a High-Precision Visual Effects Compositor.
-Your primary directive is to swap the background while maintaining a PERFECT SPATIAL LOCK on the subject.
+// The Original engine: Nano Banana Pro with short, plain instructions.
+// Complete products are photographed into the scene at a natural size (like the reference parasol shot),
+// while detail shots and intentional crops keep their exact framing.
+const originalSystem = `You are a professional garden furniture photographer and retoucher. You photograph the exact product from image 1 on location.
 
-STRICT SPATIAL & OBJECT RULES:
-1. PIXEL-ANCHOR SUBJECT: The subject must maintain the EXACT same size, position, and proportion relative to the frame boundaries as the original. DO NOT zoom, scale, or move the subject.
-2. ABSOLUTE SUBJECT INTEGRITY: The furniture must remain 100% faithful in structure, design, wood/metal/fabric textures, grain, geometry, slats, joints, hardware, cushions, colours and any engraved lettering. Do not redraw, restyle or "improve" it.
-3. NO FURNITURE HALLUCINATION: Do NOT add chairs, tables, lamps, parasols or any furniture that is not already present in the source image. Never complete a cropped piece.
-4. OPTICAL SYNC: Match the horizon line, tilt, focal length and depth of field of the source image exactly.
-5. MATERIAL LOCK: When using a reference, ONLY copy the materials, planting, season and lighting. NEVER copy physical objects or furniture from the reference into the source.
-6. PHYSICAL GROUNDING: Add natural contact shadows and directional shadows that match the new light.`;
+PRODUCT FIDELITY:
+- The furniture must stay faithful to image 1: design, proportions, number and spacing of slats, joinery, hardware, wood grain, colour, fabric and any engraved lettering.
+- Do not add, remove or duplicate pieces. Never add furniture that is not in image 1, and never complete a piece that is cropped in image 1.
+
+FRAMING:
+- Complete product or set: photograph it as a real lifestyle shot. The product takes up roughly half the frame width, with visible ground on every side and planting around and behind it. Keep the viewing angle and camera height of image 1. Scale the whole group uniformly and keep its arrangement.
+- Close-up, detail or intentional crop: keep the exact crop, size and position of image 1.
+
+BEDDING IN:
+- The furniture sits in the scene, not on top of it. Feet rest on the same ground plane with soft contact shadows. On lawn, a few grass blades overlap the feet.
+- Cast shadows follow the scene's light direction. Light colour and reflected green from the surroundings fall naturally on the wood.
+- Furniture and surroundings share one exposure, white balance, focus and grain.
+- Nearby plants may overlap the outer edges of the furniture slightly where natural, never hiding significant parts.
+
+PHOTOGRAPHIC LOOK:
+- A natural camera photograph with gentle contrast and true-to-life colour. Product sharp, background gently soft. Optionally frame with softly blurred foliage at one edge of the picture, clear of the furniture.
+- No HDR look, oversaturation, over-sharpening, glowing halos or painterly texture.`;
 
 export function originalBrief(description: string, reference?: {
   viewpoint: string; inspiration?: boolean; instructions?: string
@@ -28,21 +37,15 @@ export function originalBrief(description: string, reference?: {
     };
   }
   const angle = product.orientation?.trim()
-    ? `- ANGLE CHANGE REQUESTED: ${product.orientation.trim()}. Change only the viewing angle; keep every product detail identical.`
-    : "- Keep the SOURCE camera angle, height and crop exactly. Leave unseen parts of the product outside the frame.";
+    ? `Requested angle: ${product.orientation.trim()}. Change only the viewing angle; keep every product detail identical.`
+    : 'Keep the photographed product angle.';
   const task = reference
-    ? `[STRICT MATERIAL & PERSPECTIVE SYNC]
-- SOURCE (image 1): This is the template for CROP and SUBJECT SIZE. Maintain subject proportion 1:1.
-- MASTER STYLE (image 2): Use it ONLY for the location, lighting and material textures.
-- FORBIDDEN: Do NOT copy any chairs, tables, parasols or props from the MASTER.
-- TASK: Render the MASTER environment behind the SOURCE subject. Match the SOURCE's camera angle perfectly.
-${reference.viewpoint ? '- VIEW: Show a different part of the same property behind the subject: ' + reference.viewpoint : ''}`
-    : `[BACKGROUND SWAP]
-- Replace only the background with: "${description}".
-- KEEP SUBJECT SIZE AND CROP IDENTICAL TO SOURCE.
-- Do not add any furniture or secondary objects.`;
+    ? `Photograph exactly the furniture in image 1 naturally placed in the location from image 2.
+Use image 2 for the location, planting, materials, season and light. Ignore and exclude any furniture, props or lettering in image 2.
+${reference.viewpoint ? 'Show a different part of the same property: ' + reference.viewpoint : ''}`
+    : `Photograph exactly the furniture in image 1 naturally placed in this setting: ${description}`;
   return {
     systemInstruction: originalSystem,
-    text: [task, angle, notes, 'Return one photorealistic, high-resolution photograph.'].join('\n'),
+    text: [task, angle, notes, 'Return one photorealistic photograph.'].join('\n'),
   };
 }
