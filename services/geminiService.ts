@@ -5,7 +5,7 @@ export type { SupportedAspectRatio };
 export async function generateEmptyScene(
   description: string,
   speed: PerformanceSpeed,
-  reference?: { source: string; viewpoint: string },
+  reference?: { source: string; viewpoint: string; inspiration?: boolean; instructions?: string },
   furniture?: FurnitureInsertion
 ): Promise<string> {
   const response = await fetch('/api/scene/generate', {

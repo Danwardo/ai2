@@ -39,7 +39,7 @@ app.post('/api/scene/generate', async (req, res) => {
     const { description, speed = 'turbo', reference, furniture } = req.body as {
       description?: string;
       speed?: 'turbo' | 'studio' | 'ultra';
-      reference?: { source: string; viewpoint: string };
+      reference?: { source: string; viewpoint: string; inspiration?: boolean; instructions?: string };
       furniture?: FurnitureInsertion;
     };
 
@@ -58,6 +58,8 @@ app.post('/api/scene/generate', async (req, res) => {
       'Show a broad, clear section of level ground across the lower half of the frame with enough room for a chair or dining set. Use a natural camera height, straight verticals and photographic exposure. Keep the central area empty. The scene must contain no furniture, people, product shadows, lettering or placeholders. ' + lawnDetail;
 
     let contents: Parameters<GoogleGenAI['models']['generateContent']>[0]['contents'];
+    const instructions = typeof reference?.instructions === 'string' ? reference.instructions.trim() : '';
+    const inspiration = 'Use the location photo as visual inspiration. Imagine standing several metres away in the same place looking in a different direction. Preserve its character, materials, planting, season and light. Compose a visibly new foreground, sightline and backdrop, even for the first image. Follow the written brief for specific changes.';
     if (furniture) {
       const imageDataUrl = /^data:image\/(?:jpeg|png|webp);base64,/i;
       if (typeof furniture.source !== 'string' || typeof reference?.source !== 'string' ||
@@ -67,7 +69,9 @@ app.post('/api/scene/generate', async (req, res) => {
       }
       const orientation = typeof furniture.orientation === 'string' ? furniture.orientation.trim().slice(0, 500) : '';
       const gardenView = reference.viewpoint?.trim();
-      const backgroundDirection = gardenView
+      const backgroundDirection = reference.inspiration
+        ? inspiration + (gardenView ? ' Suggested location if compatible with the brief: ' + gardenView : '')
+        : gardenView
         ? `The approved photo identifies the garden, its style, planting, materials, light and season. Make this shot in a clearly different part of that garden: ${gardenView} The new view must have a different foreground and backdrop. Recompose the background and reveal adjacent parts of the property. A crop, minor pan or furniture swap on the original background does not satisfy this request. Use the requested product viewpoint when composing this new area.`
         : 'Use the approved location and sightline in image 2. Frame the product as the main subject.';
       const backgroundOnlyPrompt = `Generate a photorealistic empty garden photograph to fit image 1 exactly as framed. Image 1 fixes the camera position, height, lens perspective, horizon, and the projected positions of the furniture's feet. Image 2 is the location reference.
@@ -77,14 +81,16 @@ Replace all the original surroundings with the new garden. Keep the original fur
         parts: [
           { inlineData: parseDataUrl(furniture.source) },
           { inlineData: parseDataUrl(reference.source) },
-          { text: furniture.backgroundOnly ? backgroundOnlyPrompt : `Create one photorealistic catalogue photograph. Image 1 is the furniture source. Image 2 is the approved location. Insert exactly the furniture shown in image 1 into image 2 and discard the source photo's surroundings.
+          { text: furniture.backgroundOnly ? backgroundOnlyPrompt : `Create one photorealistic catalogue photograph. Image 1 is the furniture source. Image 2 supplies the setting only. Remove any existing furniture, captions, logos and lettering from that setting. Use only the product in image 1, discarding its surroundings. Preserve any engraving on that product exactly, including spelling, punctuation, line breaks, position and lettering style.
 PRODUCT GEOMETRY IS THE TOP PRIORITY. Use the furniture in image 1 as a geometric template. Preserve the outside silhouette, width relative to height and depth, and the relative positions of legs, arms, seat, back and joints. For a bench, preserve the overall width-to-height ratio, the leg spacing, seat depth, arm spacing, and the number and spacing of every slat. Do not widen the bench to fill the composition. Change overall size only with uniform scaling. Match hardware, material, teak colour and grain. Keep the exact number and arrangement of pieces shown. Do not add props, redesign parts or mirror the furniture.
 ${orientation
     ? 'The user explicitly requests this change to product orientation: ' + orientation + '. Preserve all other design details.'
     : 'Start with the source camera height, facing direction and visible sides. Keep the source camera elevation and tilt. For a table, match the visible top depth divided by its width, rim thickness, leg spacing and cross-brace positions. Place the garden ground plane around this view. Match how much of each side and the top is visible. For seating, use the visible arm faces and the slope of the front seat rail as guides. Preserve a straight-on view when the source is straight-on.'}
 ${backgroundDirection} Choose the most natural spot for the furniture in this specific view. Frame the entire product, including every foot and arm, with breathing room around its silhouette. For a catalogue view, aim for about two thirds of the frame width for a landscape product, or a comparable share of frame height for a tall item. Use uniform image scaling for framing. If an edge or foot is cropped in the source, retain that crop rather than inventing its shape. Keep nearby foliage from hiding parts of the furniture. Adjust the camera framing or move the product on the ground to make it fit at believable scale.
 ${lawnDetail} Where feet meet turf, let a few short blades overlap the bottom edge of each visible foot and darken the immediate contact patch. On paving, show direct contact with the stone surface.
-Relight the actual material for this location: render the sky fill on upward-facing surfaces, reflected ground light on the underside and directional highlights on edges facing the sun. Preserve the wood finish and its grain under that illumination. Set a shared exposure and focus plane for the furniture and surrounding ground. Show the garden through each opening. Rest every foot naturally on the ground surface, with contact and cast shadows that follow the light in this view. Render a realistic catalogue photograph with the whole furniture piece in focus from the nearest foot to the farthest edge. Preserve fine wood fibres, grain and crisp joinery. Avoid diffusion, soft-focus filters, artificial smoothing and heavy bokeh. Keep the gaps between slats open to the new background. Output the finished photograph.` },
+Relight the actual material for this location: render the sky fill on upward-facing surfaces, reflected ground light on the underside and directional highlights on edges facing the sun. Preserve the wood finish and its grain under that illumination. Set a shared exposure and focus plane for the furniture and surrounding ground. Show the garden through each opening. Rest every foot naturally on the ground surface, with contact and cast shadows that follow the light in this view. Render a realistic catalogue photograph with the whole furniture piece in focus from the nearest foot to the farthest edge. Preserve fine wood fibres, grain and crisp joinery. Avoid diffusion, soft-focus filters, artificial smoothing and heavy bokeh. Keep the gaps between slats open to the new background. Apply the following customer brief to the final photograph. It takes priority over default framing and suggested garden positions. Treat requests for a different background angle as changes to the setting. Keep the source product geometry. If the brief asks for an engraving detail, frame it closely enough to read. Empty-scene directions apply to the surroundings only.
+${instructions}
+Output the finished photograph.` },
         ],
       };
     } else if (reference?.source) {
@@ -93,7 +99,9 @@ Relight the actual material for this location: render the sky fill on upward-fac
         parts: [
           { inlineData: { data, mimeType } },
           {
-            text: `Create an empty photograph from a clearly different spot in this same garden: ${reference.viewpoint} Keep the same property, planting style, materials, weather and time of day. Show a visibly different foreground, sightline and backdrop that fit the property. Avoid reusing the original composition. ${plateInstructions}`,
+            text: reference.inspiration
+              ? `${inspiration} Customer brief: ${instructions}. Create the empty setting only. Reserve product and engraving instructions for later insertion. Remove all existing furniture and text. ${plateInstructions}`
+              : `Create an empty photograph from a clearly different spot in this same garden: ${reference.viewpoint} Keep the same property, planting style, materials, weather and time of day. Show a visibly different foreground, sightline and backdrop that fit the property. Avoid reusing the original composition. ${plateInstructions}`,
           },
         ],
       };
@@ -121,7 +129,7 @@ Relight the actual material for this location: render the sky fill on upward-fac
           contents: [
             { inlineData: parseDataUrl(furniture.source) },
             { inlineData: { data: image.data, mimeType: image.mimeType || 'image/png' } },
-            'Compare the furniture in the source photograph (first) and catalogue candidate (second). Ignore overall scale, position, surroundings, lighting and colour cast. Compare only parts visible in both. Inspect projected width to height, tabletop ellipse depth to width, seat depth, thickness, leg spacing and construction. For a cropped source use visible landmarks, not the full bounding box. Allow minor rendering variation. Reject material changes to shape, perspective or construction. ' +
+            'Compare the furniture in the source photograph (first) and catalogue candidate (second). Ignore overall scale, position, surroundings, lighting and colour cast. Compare only parts visible in both. Inspect projected width to height, tabletop ellipse depth to width, seat depth, thickness, leg spacing and construction. For a cropped source use visible landmarks, not the full bounding box. Check visible product engraving for changed or missing lettering. Reject clearly altered inscriptions. Allow minor rendering variation. Reject material changes to shape, perspective or construction. ' +
               (furniture.orientation?.trim() ? 'Allow the perspective change explicitly requested here: ' + furniture.orientation.trim().slice(0, 500) : 'Match the original viewing angle, especially how much of the top and sides can be seen.') +
               ' Reply with exactly PASS if the visible geometry matches, or FIX: followed by one concrete correction naming the mismatch and how to restore the source geometry.',
           ],

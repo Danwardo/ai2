@@ -64,6 +64,8 @@ const App: React.FC = () => {
   const [insertionMode, setInsertionMode] = useState<'nano' | 'cutout'>('nano');
   const [orientation, setOrientation] = useState('');
   const [varyViewpoints, setVaryViewpoints] = useState(true);
+  const [useInspiration, setUseInspiration] = useState(false);
+  const inspired = insertionMode === 'nano' && useInspiration && !!activeScene;
   const viewpoints = useRef(new WeakMap<File, { key: string; source: string }>());
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState('');
@@ -71,7 +73,7 @@ const App: React.FC = () => {
   const running = useRef(false);
   const compositionKey = (scene: ReferenceScene) => JSON.stringify([
     scene.id, insertionMode === 'cutout' ? [settings.anchor, settings.customPoint, settings.scaleDepth, settings.lockGroundShadows] : null,
-    varyViewpoints, insertionMode,
+    varyViewpoints, insertionMode, inspired, insertionMode === 'nano' ? prompt.trim() : null,
     insertionMode === 'nano' ? orientation.trim() : null,
     varyViewpoints || insertionMode === 'nano' ? settings.performanceSpeed : null,
   ]);
@@ -147,8 +149,15 @@ const App: React.FC = () => {
 
   const buildScene = async () => {
     const description = prompt.trim();
-    if (!description) throw new Error('Describe the background or choose an empty scene first.');
-    const base64 = await generateEmptyScene(description, settings.performanceSpeed);
+    if (!description && !inspired) throw new Error('Describe the background or choose an empty scene first.');
+    const reference = inspired && activeScene ? {
+      source: await resizeImageToMax(activeScene.base64 || activeScene.previewUrl, 1536),
+      viewpoint: '',
+      inspiration: true,
+      instructions: description,
+    } : undefined;
+    const base64 = await generateEmptyScene(description, settings.performanceSpeed, reference);
+    setUseInspiration(false);
     const scene: ReferenceScene = {
       id: crypto.randomUUID(),
       title: 'Generated background',
@@ -203,6 +212,8 @@ const App: React.FC = () => {
             resultUrl = await generateEmptyScene(scene.description || scene.title, settings.performanceSpeed, {
               source: reference,
               viewpoint,
+              inspiration: inspired,
+              instructions: prompt.trim(),
             }, { source, orientation: orientation.trim(), aspectRatio: item.aspectRatio });
           } else {
             const file = item.cutoutFile ?? item.file;
@@ -393,21 +404,34 @@ const App: React.FC = () => {
         <section aria-labelledby="scene-design-title" className="lg:col-span-12 grid gap-5 lg:grid-cols-2">
           <form onSubmit={event => {
             event.preventDefault();
-            if (prompt.trim()) void runSceneAction([], true);
+            if (prompt.trim() || inspired) void runSceneAction([], true);
           }} className="self-start rounded-3xl bg-slate-900/70 border border-slate-800 p-6 space-y-4">
             <h2 id="scene-design-title" className="text-lg font-bold">Design your scene</h2>
-            <label htmlFor="scene-description" className="block text-sm font-semibold">Describe the background</label>
+            <label htmlFor="scene-description" className="block text-sm font-semibold">{activeScene && insertionMode === 'nano' ? 'Scene and product instructions' : 'Describe the background'}</label>
             <textarea id="scene-description" value={prompt} onChange={event => setPrompt(event.target.value)}
               disabled={busy} rows={4} placeholder="A Cornish garden with a pale limestone terrace, olive trees and soft afternoon light"
               className="block w-full rounded-xl bg-slate-950 border border-slate-700 p-3 text-sm" />
-            <button type="submit" disabled={busy || !prompt.trim()}
+            {activeScene && insertionMode === 'nano' && (
+              <>
+                <label className="flex items-center gap-2 text-sm font-semibold">
+                  <input type="checkbox" checked={inspired} disabled={busy}
+                    onChange={event => setUseInspiration(event.target.checked)} />
+                  Use this photo as inspiration
+                </label>
+                <p className="text-xs text-slate-300">
+                  {inspired ? 'Create a fresh view from the first photo. Take furniture and engraving from your product photo.' : 'Use the selected view as the starting point.'}
+                  {' '}Your instructions above apply when you insert furniture.
+                </p>
+              </>
+            )}
+            <button type="submit" disabled={busy || (!prompt.trim() && !inspired)}
               className="rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold disabled:opacity-40">
-              {busy && progress === 'Generating background…' ? progress : activeScene ? 'Generate another scene' : 'Generate scene'}
+              {busy && progress === 'Generating background…' ? progress : inspired ? 'Create a new background from this photo' : activeScene ? 'Generate another scene' : 'Generate scene'}
             </button>
             {busy && progress === 'Generating background…' &&
               <p role="status" className="text-xs text-slate-400">Creating your background with Nano Banana.</p>}
             {actionError && <p role="alert" className="text-sm text-red-300">{actionError}</p>}
-            {activeScene && <p className="text-sm text-slate-300">Scene ready. Add your furniture photos below when you’re happy with the preview.</p>}
+            {activeScene && <p className="text-sm text-slate-300">{inspired ? 'Insert furniture directly below, or use the button above to replace the reference with a new empty scene.' : 'Scene ready. Add your furniture photos below.'}</p>}
           </form>
           <ReferenceSceneManager
             showManualPlacement={insertionMode === 'cutout'}
@@ -592,11 +616,11 @@ const App: React.FC = () => {
                 onChange={event => setVaryViewpoints(event.target.value === 'varied')}
                 className="mt-2 block w-full rounded-xl border border-slate-700 bg-slate-950 p-2 text-xs">
                 <option value="varied">Different spots in the same garden</option>
-                <option value="identical">{insertionMode === 'nano' ? 'Use approved garden view' : 'Identical background'}</option>
+                <option value="identical">{inspired ? 'Follow my instructions for every photo' : insertionMode === 'nano' ? 'Use approved garden view' : 'Identical background'}</option>
               </select>
             </label>
             <p className="text-xs text-slate-400">
-              {varyViewpoints ? 'The first photo uses the approved view. Later photos move to other spots in the same garden.' : (insertionMode === 'nano' ? 'Uses the same garden view as a reference for every photo.' : 'Reuses one background image across the entire batch.')}
+              {inspired ? (varyViewpoints ? 'Every photo gets a fresh view of the same location.' : 'Each photo draws on this reference. For a shared view, create a new background above first.') : varyViewpoints ? 'The first photo uses the approved view. Later photos move to other spots in the same garden.' : (insertionMode === 'nano' ? 'Uses the same garden view as a reference for every photo.' : 'Reuses one background image across the entire batch.')}
             </p>
 
           </div>
