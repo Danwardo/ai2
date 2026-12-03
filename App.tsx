@@ -58,7 +58,8 @@ const App: React.FC = () => {
     anchor: 'center',
     customPoint: { x: 50, y: 72 },
     scaleDepth: 'natural',
-    performanceSpeed: 'studio',
+    // The original app always rendered at 4K.
+    performanceSpeed: 'ultra',
     lockGroundShadows: true,
   });
 
@@ -268,7 +269,8 @@ const App: React.FC = () => {
             }
             resultUrl = await composeFurniture(cutout, background, settings);
           }
-          resultUrl = await encodeCatalogueImage(resultUrl);
+          // Keep the model's full-resolution output untouched; only the web copy is compressed on download.
+          if (insertionMode === 'cutout') resultUrl = await encodeCatalogueImage(resultUrl);
           const seoKeywords = useSeoNaming ? await namePhoto(resultUrl, index) : '';
           setImages(prev => prev.map(img => img.id === item.id ? {
             ...img, status: 'completed', model, resultUrl, seoKeywords, backgroundUrl: background,
@@ -598,7 +600,7 @@ const App: React.FC = () => {
             (['original', 'current', 'hybrid'] as const).map(other => {
               const saved = activeImage.versions?.[other];
               if (!saved?.resultUrl || saved.compositionKey !== currentKey) return null;
-              const names = { original: 'Original', current: 'Previous', hybrid: 'Original instructions on newer model' };
+              const names = { original: 'Original (Pro)', current: 'Previous', hybrid: 'Original instructions on Nano Banana 2.1' };
               return <details key={other} className="rounded-xl border border-slate-700 p-3 text-sm">
                 <summary className="cursor-pointer">Compare {names[engine]} with {names[other]}</summary>
                 <div className="mt-3 grid grid-cols-2 gap-2">
@@ -659,16 +661,16 @@ const App: React.FC = () => {
                 Generation engine
                 <select value={engine} disabled={busy} onChange={e => switchMethod(e.target.value as Engine)}
                   className="mt-2 block w-full rounded-xl border border-slate-700 bg-slate-950 p-2 text-xs">
-                  <option value="original">Original · recommended</option>
+                  <option value="original">Original · Nano Banana Pro · recommended</option>
                   <option value="current">Previous · detailed instructions and review</option>
-                  <option value="hybrid">Compare · original instructions on newer model</option>
+                  <option value="hybrid">Faster · original instructions on Nano Banana 2.1</option>
                 </select>
               </label>
               <p className="text-xs text-slate-400">Keep the same scene and generate once with each engine to compare. Switch here to view or download each result until you reload. Each generation uses API credit.</p>
               {engine !== 'current' && <p className="text-xs text-slate-400">Single pass. Check proportions and engraving before publishing.</p>}
               {activeScene?.model && <p className="text-xs text-slate-400">Scene model · {activeScene.model}</p>}
               {activeImage?.resultUrl && <p className="text-xs text-slate-300">Photo model · {activeImage.model}
-                {engine === 'original' && activeImage.model === 'gemini-nano-banana-2.1' && ' (original model unavailable, original instructions retained)'}</p>}
+                {engine === 'original' && activeImage.model === 'gemini-nano-banana-2.1' && ' (Nano Banana Pro unavailable, original instructions retained)'}</p>}
             </>}
             {insertionMode === 'nano' && (
               <label className="block text-xs font-semibold text-slate-300">

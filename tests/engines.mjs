@@ -14,7 +14,7 @@ test('original, previous, same-model comparison and unavailable model fallback',
     for await (const chunk of req) body += chunk;
     calls.push({url:req.url, body:JSON.parse(body)});
     res.setHeader('Content-Type','application/json');
-    if (failure && req.url.includes('3.1-flash-image')) {
+    if (failure && req.url.includes('3-pro-image')) {
       res.statusCode = failure;
       return res.end(JSON.stringify({error:{code:failure,message:'test failure'}}));
     }
@@ -41,12 +41,12 @@ test('original, previous, same-model comparison and unavailable model fallback',
   }
   assert.equal((await run()).status,200);
   assert.equal(calls.length,1);
-  assert.match(calls[0].url,/3.1-flash-image/);
+  assert.match(calls[0].url,/gemini-3-pro-image:/);
   const original=calls[0].body;
-  assert.match(JSON.stringify(original.systemInstruction),/ABSOLUTE SUBJECT INTEGRITY/);
+  assert.match(JSON.stringify(original.systemInstruction),/PERFECT SPATIAL LOCK/);
   assert.deepEqual(original.generationConfig.imageConfig,{aspectRatio:'3:4',imageSize:'2K'});
-  for(const term of ['golden sunset','beside the wall','engraved','intentional crop']) assert.ok(JSON.stringify(original).includes(term));
-  assert.doesNotMatch(JSON.stringify(original),/depth of field|mown turf|out-of-focus/);
+  for(const term of ['golden sunset','beside the wall','engraved lettering','CROP and SUBJECT SIZE']) assert.ok(JSON.stringify(original).includes(term));
+  assert.doesNotMatch(JSON.stringify(original),/mown turf|out-of-focus/);
   await run('hybrid');
   assert.match(calls[0].url,/nano-banana/);
   assert.deepEqual(calls[0].body,original);
@@ -59,7 +59,7 @@ test('original, previous, same-model comparison and unavailable model fallback',
   assert.match(JSON.stringify(calls[0]),/empty setting/);
   failure=404;
   assert.equal((await (await run()).json()).model,'gemini-nano-banana-2.1');
-  assert.equal(calls.length,2);
+  assert.equal(calls.length,3);
   failure=403;
   assert.equal((await run()).status,403);
   assert.equal(calls.length,1);
