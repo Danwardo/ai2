@@ -59,7 +59,8 @@ app.post('/api/scene/generate', async (req, res) => {
     const allowedRatios = ['1:1', '3:2', '2:3', '3:4', '4:3', '9:16', '16:9'];
     const aspectRatio = furniture?.aspectRatio && allowedRatios.includes(furniture.aspectRatio)
       ? furniture.aspectRatio : '4:3';
-    const lawnDetail = 'Where lawn is visible, photograph maintained grass with subtle irregularity in height, direction and green tones. Resolve individual blades close to the camera, with finer and gradually less distinct texture towards the far lawn.';
+    const sceneLight = 'Follow explicit lighting and colour requests first. Otherwise preserve the reference scene’s time of day, light direction, contrast and colour palette. Keep deliberate golden glow, warm backlight, haze and luminous highlights when present or requested, including in new views. Avoid adding a default warm filter or neutralising intentional colour.';
+    const lawnDetail = 'Where lawn is visible, keep the grass at believable scale with subtle variations in blade direction, length and local colour. Let texture recede with distance and soften outside the focus plane. Avoid repeated clumps, uniformly bright turf and exaggerated saturation.';
     const plateInstructions =
       'Show a broad, clear section of level ground across the lower half of the frame with enough room for a chair or dining set. Use a natural camera height, straight verticals and photographic exposure. Keep the central area empty. The scene must contain no furniture, people, product shadows, lettering or placeholders. ' + lawnDetail;
 
@@ -82,7 +83,7 @@ app.post('/api/scene/generate', async (req, res) => {
         : 'Use the approved location and sightline in image 2. Frame the product as the main subject.';
       const backgroundOnlyPrompt = `Generate a photorealistic empty garden photograph to fit image 1 exactly as framed. Image 1 fixes the camera position, height, lens perspective, horizon, and the projected positions of the furniture's feet. Image 2 is the location reference.
 ${gardenView ? `Show a recognisably different area of that same garden: ${gardenView} Interpret this as a change to the surroundings in the fixed camera view from image 1.` : 'Use the garden and landmarks from image 2, with the camera framing from image 1.'}
-Replace all the original surroundings with the new garden. Keep the original furniture footprint clear and match the ground perspective to the feet in image 1. The app will put the original furniture back at the exact same coordinates. If the scene lighting calls for a cast shadow, include a soft, coherent cast shadow aligned to the source furniture footprint. Leave the small contact shadows beneath individual feet for compositing. Match the source furniture's light direction, softness, colour temperature and exposure; avoid dramatically backlit or oversaturated lighting unless it is present in the source. Keep the garden natural and in realistic focus without a glossy or cinematic look. Return only the empty garden with suitable unobstructed ground: no furniture, silhouettes, people, or placeholders. Do not zoom, crop, roll or change the perspective from image 1.`;
+Replace all the original surroundings with the new garden. Keep the original furniture footprint clear and match the ground perspective to the feet in image 1. The app will put the original furniture back at the exact same coordinates. If the scene lighting calls for a cast shadow, include a soft, coherent cast shadow aligned to the source furniture footprint. Leave the small contact shadows beneath individual feet for compositing. ${sceneLight} ${instructions} Keep the garden natural and in realistic focus without a glossy or cinematic look. Return only the empty garden with suitable unobstructed ground: no furniture, silhouettes, people, or placeholders. Do not zoom, crop, roll or change the perspective from image 1.`;
       contents = {
         parts: [
           { inlineData: parseDataUrl(furniture.source) },
@@ -93,7 +94,10 @@ Preserve all visible product geometry, proportions, construction, hardware, surf
 ${orientation ? 'Apply this requested product orientation while retaining the composition as closely as possible: ' + orientation : 'Keep the source camera height, tilt, facing direction and foreshortening.'}
 Location guidance: ${backgroundDirection}
 Adapt the location to the source framing. A close-up may show only a small, softly focused part of the garden. Replace the surroundings through every gap. Exclude furniture, lettering and logos from photograph 2. Keep the original focal detail clear.
-Relight visible surfaces naturally with the new surroundings, preserving material texture and realistic highlights and shadows. Where ground contact is visible, add contact and cast shadows consistent with the light. On turf let a few blades overlap visible feet. ${lawnDetail} Resolve texture only where consistent with the original focus.
+Use photograph 1 for optical focus. Match where sharpness falls away towards and behind the focal plane. Apply that same falloff to the new surroundings, including every opening between slats. For a full view retain the source depth and natural garden detail. For a partial view match the separation around the visible furniture. For engraving or joinery close-ups keep the focal detail crisp and let the surroundings recede as softly as in the source. Preserve natural differences in focus along angled surfaces.
+Use photograph 2 for scene lighting. ${sceneLight}
+Make furniture and surroundings share one exposure. Follow the scene's light direction and softness across individual surfaces. Preserve grain, pores and small imperfections. In warm backlight keep the warm edge light, reflected fill and quieter shaded faces. Retain highlight detail and avoid artificial HDR, sharpening halos and plastic smoothing.
+Where ground is visible beneath a seat or tabletop, shade it according to the overhead structure even when feet are outside the crop. Match cast shadows to nearby objects. Add tight contact shadows only at visible contact points. On turf let a few blades overlap visible feet. ${lawnDetail}
 Customer instructions take priority over suggested garden positions. Empty-scene directions apply to the background only.
 ${instructions}
 Return the edited photograph with the individual framing of photograph 1.` },
@@ -106,13 +110,13 @@ Return the edited photograph with the individual framing of photograph 1.` },
           { inlineData: { data, mimeType } },
           {
             text: reference.inspiration
-              ? `${inspiration} Customer brief: ${instructions}. Create the empty setting only. Reserve product and engraving instructions for later insertion. Remove all existing furniture and text. ${plateInstructions}`
-              : `Create an empty photograph from a clearly different spot in this same garden: ${reference.viewpoint} Keep the same property, planting style, materials, weather and time of day. Show a visibly different foreground, sightline and backdrop that fit the property. Avoid reusing the original composition. ${plateInstructions}`,
+              ? `${inspiration} Customer brief: ${instructions}. Create the empty setting only. ${sceneLight} Reserve product and engraving instructions for later insertion. Remove all existing furniture and text. ${plateInstructions}`
+              : `Create an empty photograph from a clearly different spot in this same garden: ${reference.viewpoint} Keep the same property, planting style, materials, weather and time of day. Show a visibly different foreground, sightline and backdrop that fit the property. Avoid reusing the original composition. ${sceneLight} ${plateInstructions}`,
           },
         ],
       };
     } else {
-      contents = `Generate one photorealistic, empty background plate for furniture catalogue photography.\nEnvironment: ${description}. Follow any lighting specified in the description. For an outdoor scene with unspecified lighting, use bright afternoon daylight softened by light cloud from one side, with gentle highlights and readable shadows. ${plateInstructions}`;
+      contents = `Generate one photorealistic, empty background plate for furniture catalogue photography.\nEnvironment: ${description}. Honour the requested lighting, colour treatment and atmosphere, including intentional golden glow. For an outdoor scene with unspecified lighting and atmosphere, use bright afternoon daylight softened by light cloud from one side, with gentle highlights and readable shadows. ${plateInstructions}`;
     }
 
     const client = getGenAIClient();
