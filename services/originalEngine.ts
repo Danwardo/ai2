@@ -29,8 +29,8 @@ export function originalBrief(description: string, reference?: {
   const setting = (reference ? reference.instructions : description)?.trim() || '';
 
   if (product?.refreshGround) {
-    // The app puts the real furniture back afterwards. The model's job: a better version of the same
-    // ground, guided by the real one, and new surroundings, all from this camera.
+    // The model's job: a better version of the same ground, guided by the real one, new surroundings, and
+    // the light they cast on the furniture. The app checks the furniture still lines up with the photo.
     return {
       systemInstruction: undefined,
       text: [
@@ -39,6 +39,7 @@ export function originalBrief(description: string, reference?: {
         'Recreate the ground the furniture stands on as a well-kept version of the same kind of surface (for a lawn: healthy, evenly mown grass), in the same place and perspective, with the furniture\'s shadows in the same places and directions.',
         `Replace everything behind the furniture with this setting: ${setting}`,
         'Build the new surroundings for this camera\'s position, height and angle, with matching perspective and horizon.',
+        'Let the new surroundings light the furniture as they would in reality: soft shade where plants or trees block the light, a faint green bounce from the lawn, and grounded contact shadows under every foot. Change only light and shade on the furniture, never its shape, slats, joints or grain.',
         'Keep the photograph\'s light direction, softness and colour, its focus and background blur, its grain and contrast, so the result looks like one untouched frame from the same camera.',
         'Keep the framing exactly. Add no furniture, people or props.',
       ].join('\n'),

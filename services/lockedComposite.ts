@@ -145,7 +145,32 @@ function greyscale(source: CanvasImageSource, sw: number, sh: number, width: num
   return out;
 }
 
-/** Puts the real furniture and ground back over the model's result. */
+/**
+ * How well the model's result lines up with the real photo over the kept area (furniture, plus ground
+ * when kept). Below ALIGNMENT_THRESHOLD the model has moved, re-framed or re-angled the photo.
+ */
+export async function alignmentScore(analysis: PhotoAnalysis, generatedUrl: string) {
+  const generated = await loadImage(generatedUrl);
+  return scoreAgainst(analysis, generated);
+}
+
+function scoreAgainst(analysis: PhotoAnalysis, generated: HTMLImageElement) {
+  const { image } = analysis;
+  const checkWidth = 160;
+  const checkHeight = Math.max(1, Math.round(checkWidth * image.naturalHeight / image.naturalWidth));
+  const keepSmall = canvasContext(checkWidth, checkHeight);
+  keepSmall.context.drawImage(maskCanvas(analysis.width, analysis.height, analysis.keep), 0, 0, checkWidth, checkHeight);
+  const keepData = keepSmall.context.getImageData(0, 0, checkWidth, checkHeight).data;
+  const inKeep = new Uint8Array(checkWidth * checkHeight);
+  for (let i = 0; i < inKeep.length; i++) inKeep[i] = keepData[i * 4 + 3] > 230 ? 1 : 0;
+  return correlation(
+    greyscale(image, image.naturalWidth, image.naturalHeight, checkWidth, checkHeight),
+    greyscale(generated, generated.naturalWidth, generated.naturalHeight, checkWidth, checkHeight),
+    inKeep,
+  );
+}
+
+/** Puts the real ground and furniture back over the model's result ("keep the real ground" mode). */
 export async function compositeLocked(analysis: PhotoAnalysis, generatedUrl: string, keepGround: boolean) {
   const generated = await loadImage(generatedUrl);
   const { image, frame } = analysis;
@@ -154,20 +179,7 @@ export async function compositeLocked(analysis: PhotoAnalysis, generatedUrl: str
   const k = target / originalLong;
   const width = Math.round(image.naturalWidth * k);
   const height = Math.round(image.naturalHeight * k);
-
-  // Alignment: inside the kept area the model was given real pixels, so its result must match them.
-  const checkWidth = 160;
-  const checkHeight = Math.max(1, Math.round(checkWidth * height / width));
-  const keepSmall = canvasContext(checkWidth, checkHeight);
-  keepSmall.context.drawImage(maskCanvas(analysis.width, analysis.height, analysis.keep), 0, 0, checkWidth, checkHeight);
-  const keepData = keepSmall.context.getImageData(0, 0, checkWidth, checkHeight).data;
-  const inKeep = new Uint8Array(checkWidth * checkHeight);
-  for (let i = 0; i < inKeep.length; i++) inKeep[i] = keepData[i * 4 + 3] > 230 ? 1 : 0;
-  const score = correlation(
-    greyscale(image, image.naturalWidth, image.naturalHeight, checkWidth, checkHeight),
-    greyscale(generated, generated.naturalWidth, generated.naturalHeight, checkWidth, checkHeight),
-    inKeep,
-  );
+  const score = scoreAgainst(analysis, generated);
 
   const out = canvasContext(width, height);
   const cover = Math.max(width / generated.naturalWidth, height / generated.naturalHeight);

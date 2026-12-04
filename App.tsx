@@ -14,7 +14,8 @@ import {
 import { encodeCatalogueImage, imageFileExtension, generateSeoFilename, resizeImageToMax, urlToBase64 } from './services/imageProcessor';
 import { ImageItem, ReferenceScene, InsertionSettings } from './types';
 import { composeFurniture, getFurnitureCutout } from './services/furnitureCompositor';
-import { analysePhoto, makeFillSource, compositeLocked } from './services/lockedComposite';
+import { analysePhoto, makeFillSource, compositeLocked, alignmentScore } from './services/lockedComposite';
+import { ALIGNMENT_THRESHOLD } from './services/maskLogic';
 
 const SAMPLE_FURNITURE_URLS = [
   {
@@ -210,13 +211,20 @@ const App: React.FC = () => {
       try {
         analysis = await analysisPending;
       } catch (error) {
-        // Without a cutout the furniture cannot be restored; the model's own result is still usable.
+        // Without a cutout the alignment cannot be checked; the model's own result is still usable.
         console.error('Furniture cutout failed; using the model result as is.', error);
         return generated;
       }
-      const result = await compositeLocked(analysis, generated, keepRealGround);
-      if (result.aligned) return result.dataUrl;
-      score = result.score;
+      if (keepRealGround) {
+        const result = await compositeLocked(analysis, generated, true);
+        if (result.aligned) return result.dataUrl;
+        score = result.score;
+      } else {
+        // Use the model's own image: its furniture is faithful and already lit and shadowed for the new
+        // garden. Pasting the cutout back brought old lighting and fringes of the old background.
+        score = await alignmentScore(analysis, generated);
+        if (score >= ALIGNMENT_THRESHOLD) return generated;
+      }
       console.warn(`Background fill for ${item.file.name} did not line up (match ${score.toFixed(2)}); retrying.`);
     }
     throw new Error(`Nano Banana moved the photo instead of only filling the background (match ${score.toFixed(2)}). Please try this photo again.`);
