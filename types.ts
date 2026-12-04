@@ -42,6 +42,8 @@ export interface FurnitureInsertion {
   backgroundOnly?: boolean;
   /** Image 1 has its background cut away as flat grey; fill only that area. */
   fill?: boolean;
+  /** Recreate the ground as a well-kept version of itself and replace the background; furniture is restored by the app. */
+  refreshGround?: boolean;
   aspectRatio?: SupportedAspectRatio;
 }
 

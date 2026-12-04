@@ -81,7 +81,7 @@ const App: React.FC = () => {
   };
   const [orientation, setOrientation] = useState('');
   // Keep the real lawn or paving from each photo; the model only paints what is behind it.
-  const [keepRealGround, setKeepRealGround] = useState(true);
+  const [keepRealGround, setKeepRealGround] = useState(false);
   const [varyViewpoints, setVaryViewpoints] = useState(true);
   const [useInspiration, setUseInspiration] = useState(false);
   const inspired = insertionMode === 'nano' && useInspiration && !!activeScene;
@@ -194,15 +194,27 @@ const App: React.FC = () => {
   // shadows therefore always come from the photo. A result that no longer lines up is retried once.
   const canLock = insertionMode === 'nano' && engine !== 'current' && !orientation.trim();
   const lockedPhoto = async (item: ImageItem, setting: string, onModel: (model: string) => void) => {
-    setProgress('Finding the furniture and ground in ' + item.file.name + '…');
-    const analysis = await analysePhoto(item.file, item.previewUrl, keepRealGround);
-    const source = makeFillSource(analysis);
-    setProgress('Filling the background of ' + item.file.name + '…');
+    // Default: the model recreates the ground and background from the whole real photo while the
+    // furniture cutout runs alongside it. With "keep real ground", the real ground is kept too and only
+    // the backdrop is blanked for the model to fill.
+    const analysisPending = analysePhoto(item.file, item.previewUrl, keepRealGround);
+    analysisPending.catch(() => undefined);
+    const source = keepRealGround ? makeFillSource(await analysisPending) : await prepareSource(item);
+    const request = keepRealGround
+      ? { source, aspectRatio: item.aspectRatio, fill: true }
+      : { source, aspectRatio: item.aspectRatio, refreshGround: true };
     let score = 0;
     for (let attempt = 0; attempt < 2; attempt++) {
-      const generated = await generateEmptyScene(setting, settings.performanceSpeed, undefined,
-        { source, aspectRatio: item.aspectRatio, fill: true }, engine, onModel);
-      const result = await compositeLocked(analysis, generated);
+      const generated = await generateEmptyScene(setting, settings.performanceSpeed, undefined, request, engine, onModel);
+      let analysis;
+      try {
+        analysis = await analysisPending;
+      } catch (error) {
+        // Without a cutout the furniture cannot be restored; the model's own result is still usable.
+        console.error('Furniture cutout failed; using the model result as is.', error);
+        return generated;
+      }
+      const result = await compositeLocked(analysis, generated, keepRealGround);
       if (result.aligned) return result.dataUrl;
       score = result.score;
       console.warn(`Background fill for ${item.file.name} did not line up (match ${score.toFixed(2)}); retrying.`);
@@ -803,7 +815,7 @@ const App: React.FC = () => {
               <label className="flex items-start gap-2 text-xs text-slate-300">
                 <input type="checkbox" checked={keepRealGround} disabled={busy}
                   onChange={event => setKeepRealGround(event.target.checked)} className="mt-0.5" />
-                <span><strong className="text-slate-200">Keep the real lawn or paving from my photos</strong> (recommended). The furniture, the ground under it and its shadows stay exactly as photographed; only what is behind them is replaced. Untick to let the model create new ground.</span>
+                <span><strong className="text-slate-200">Keep the real lawn or paving exactly as photographed</strong>. Off (recommended): the furniture stays exactly as photographed and the model recreates a well-kept version of your ground, guided by the real one. On: the real ground and its shadows are kept too, for photos where the ground already looks good. Slower the first time.</span>
               </label>
             )}
             {!direct && <>

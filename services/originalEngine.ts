@@ -28,6 +28,23 @@ export function originalBrief(description: string, reference?: {
 }, product?: FurnitureInsertion) {
   const setting = (reference ? reference.instructions : description)?.trim() || '';
 
+  if (product?.refreshGround) {
+    // The app puts the real furniture back afterwards. The model's job: a better version of the same
+    // ground, guided by the real one, and new surroundings, all from this camera.
+    return {
+      systemInstruction: undefined,
+      text: [
+        'Edit this real photograph.',
+        'Keep the furniture exactly where it is, at the same size and angle, with every detail unchanged.',
+        'Recreate the ground the furniture stands on as a well-kept version of the same kind of surface (for a lawn: healthy, evenly mown grass), in the same place and perspective, with the furniture\'s shadows in the same places and directions.',
+        `Replace everything behind the furniture with this setting: ${setting}`,
+        'Build the new surroundings for this camera\'s position, height and angle, with matching perspective and horizon.',
+        'Keep the photograph\'s light direction, softness and colour, its focus and background blur, its grain and contrast, so the result looks like one untouched frame from the same camera.',
+        'Keep the framing exactly. Add no furniture, people or props.',
+      ].join('\n'),
+    };
+  }
+
   if (product?.fill) {
     // The app has already blanked everything the model may change. Its only job is to fill the grey.
     return {

@@ -101,7 +101,7 @@ async function analyse(file: File, url: string, keepGround: boolean): Promise<Ph
 
   const ground = new Uint8Array(width * height);
   const segFurniture = new Uint8Array(width * height);
-  try {
+  if (keepGround) try {
     const segment = await getSceneSegmenter();
     const { RawImage } = await import('@huggingface/transformers');
     for (const { label, mask: raw } of await segment(await RawImage.fromCanvas(work.canvas))) {
@@ -146,7 +146,7 @@ function greyscale(source: CanvasImageSource, sw: number, sh: number, width: num
 }
 
 /** Puts the real furniture and ground back over the model's result. */
-export async function compositeLocked(analysis: PhotoAnalysis, generatedUrl: string) {
+export async function compositeLocked(analysis: PhotoAnalysis, generatedUrl: string, keepGround: boolean) {
   const generated = await loadImage(generatedUrl);
   const { image, frame } = analysis;
   const originalLong = Math.max(image.naturalWidth, image.naturalHeight);
@@ -174,16 +174,18 @@ export async function compositeLocked(analysis: PhotoAnalysis, generatedUrl: str
   out.context.drawImage(generated, (width - generated.naturalWidth * cover) / 2, (height - generated.naturalHeight * cover) / 2,
     generated.naturalWidth * cover, generated.naturalHeight * cover);
 
-  // Real ground and furniture, with a slightly softened edge where they meet the new background.
-  const soft = canvasContext(width, height);
-  soft.context.filter = `blur(${Math.max(1.5, width * 0.0018).toFixed(1)}px)`;
-  soft.context.drawImage(maskCanvas(analysis.width, analysis.height, analysis.keep), 0, 0, width, height);
-  soft.context.filter = 'none';
-  const layer = canvasContext(width, height);
-  layer.context.drawImage(image, 0, 0, width, height);
-  layer.context.globalCompositeOperation = 'destination-in';
-  layer.context.drawImage(soft.canvas, 0, 0);
-  out.context.drawImage(layer.canvas, 0, 0);
+  // Real ground (when kept), with a slightly softened edge where it meets the new background.
+  if (keepGround) {
+    const soft = canvasContext(width, height);
+    soft.context.filter = `blur(${Math.max(1.5, width * 0.0018).toFixed(1)}px)`;
+    soft.context.drawImage(maskCanvas(analysis.width, analysis.height, analysis.keep), 0, 0, width, height);
+    soft.context.filter = 'none';
+    const layer = canvasContext(width, height);
+    layer.context.drawImage(image, 0, 0, width, height);
+    layer.context.globalCompositeOperation = 'destination-in';
+    layer.context.drawImage(soft.canvas, 0, 0);
+    out.context.drawImage(layer.canvas, 0, 0);
+  }
 
   // Furniture last, from the full-resolution cutout, for crisp edges.
   const fs = width / frame.width;

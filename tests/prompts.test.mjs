@@ -152,3 +152,12 @@ test('fill request: the model is only asked to paint the grey area', () => {
   assert.match(text, /Do not move, resize, redraw or re-frame anything/);
   assert.doesNotMatch(text, /photorealistic|4K|lush|stunning/i);
 });
+
+test('refresh request: model recreates the ground from the real one and replaces the background', () => {
+  const { text } = originalBrief('A walled garden.', undefined, { ...product, refreshGround: true });
+  assert.match(text, /^Edit this real photograph\./);
+  assert.match(text, /well-kept version of the same kind of surface/);
+  assert.match(text, /shadows in the same places/);
+  assert.match(text, /Replace everything behind the furniture with this setting: A walled garden\./);
+  assert.match(text, /Keep the framing exactly/);
+});
