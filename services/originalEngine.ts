@@ -28,6 +28,21 @@ export function originalBrief(description: string, reference?: {
 }, product?: FurnitureInsertion) {
   const setting = (reference ? reference.instructions : description)?.trim() || '';
 
+  if (product?.fill) {
+    // The app has already blanked everything the model may change. Its only job is to fill the grey.
+    return {
+      systemInstruction: undefined,
+      text: [
+        'This is a real photograph. The flat grey area has been cut out of it.',
+        `Fill only the grey area with this setting: ${setting}`,
+        'Everything that is not grey is real and stays exactly as it is, with the same framing, camera position and angle. Do not move, resize, redraw or re-frame anything.',
+        'Build the new surroundings for this camera\'s own position, height and angle: continue the ground plane of the photograph into the distance with matching perspective and horizon. Where the grey reaches the furniture, make the ground beneath it with soft contact shadows under every foot.',
+        'Match the photograph\'s light direction, softness and colour, its focus and background blur, its grain and contrast, so the filled area belongs to the same untouched frame.',
+        'Fill every grey pixel. Add no furniture, people or props.',
+      ].join('\n'),
+    };
+  }
+
   if (!product) {
     // Only used when there is no product photo to build around (not the recommended path).
     return {

@@ -1,0 +1,193 @@
+/*
+ * The app controls the photo; Nano Banana only paints what is behind it.
+ *
+ * 1. Find what to keep from the real photo: the furniture (BiRefNet cutout) and the ground it stands on
+ *    (SegFormer scene labels: grass, earth, path, paving...). Both run in the browser.
+ * 2. Send the model the real photo with everything else blanked to flat grey, and ask it to fill the grey.
+ * 3. Put the real furniture and ground back over the result, so framing, angle, furniture, lawn and
+ *    shadows are the camera's, not the model's.
+ * 4. Reject a result whose kept area no longer lines up with the photo (the model moved the camera).
+ */
+import { prepareOriginalFrame, configureRuntime } from './furnitureCompositor';
+import { buildKeep, correlation, ALIGNMENT_THRESHOLD, GROUND_LABELS, FURNITURE_LABELS } from './maskLogic';
+
+const WORK_SIZE = 1024;
+const SEND_SIZE = 3072;
+
+type Frame = Awaited<ReturnType<typeof prepareOriginalFrame>>;
+export interface PhotoAnalysis {
+  width: number;
+  height: number;
+  keep: Uint8Array;
+  frame: Frame;
+  image: HTMLImageElement;
+}
+
+function canvasContext(width: number, height: number) {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  if (!context) throw new Error('Image compositing is unavailable in this browser.');
+  context.imageSmoothingEnabled = true;
+  context.imageSmoothingQuality = 'high';
+  return { canvas, context };
+}
+
+async function loadImage(url: string) {
+  const image = new Image();
+  image.src = url;
+  await image.decode();
+  return image;
+}
+
+/** A canvas whose alpha is the given 0-255 values. */
+function maskCanvas(width: number, height: number, values: Uint8Array, invert = false) {
+  const { canvas, context } = canvasContext(width, height);
+  const pixels = context.createImageData(width, height);
+  for (let i = 0; i < values.length; i++) pixels.data[i * 4 + 3] = invert ? 255 - values[i] : values[i];
+  context.putImageData(pixels, 0, 0);
+  return canvas;
+}
+
+let sceneSegmenter: Promise<(input: unknown) => Promise<{ label: string; mask: SegMask }[]>> | undefined;
+type SegMask = { width: number; height: number; channels: number; data: ArrayLike<number>; resize(w: number, h: number): Promise<SegMask> };
+
+function getSceneSegmenter() {
+  sceneSegmenter ??= (async () => {
+    const { pipeline, env } = await import('@huggingface/transformers');
+    configureRuntime(env);
+    const segmenter = await pipeline('image-segmentation', 'Xenova/segformer-b2-finetuned-ade-512-512',
+      { dtype: 'fp32', device: 'wasm' });
+    return segmenter as unknown as (input: unknown) => Promise<{ label: string; mask: SegMask }[]>;
+  })().catch(error => {
+    sceneSegmenter = undefined;
+    throw error;
+  });
+  return sceneSegmenter;
+}
+
+const analyses = new WeakMap<File, Map<boolean, Promise<PhotoAnalysis>>>();
+
+export function analysePhoto(file: File, url: string, keepGround: boolean) {
+  let byMode = analyses.get(file);
+  if (!byMode) analyses.set(file, byMode = new Map());
+  let pending = byMode.get(keepGround);
+  if (!pending) {
+    pending = analyse(file, url, keepGround).catch(error => {
+      byMode!.delete(keepGround);
+      throw error;
+    });
+    byMode.set(keepGround, pending);
+  }
+  return pending;
+}
+
+async function analyse(file: File, url: string, keepGround: boolean): Promise<PhotoAnalysis> {
+  const image = await loadImage(url);
+  const scale = Math.min(1, WORK_SIZE / Math.max(image.naturalWidth, image.naturalHeight));
+  const width = Math.max(1, Math.round(image.naturalWidth * scale));
+  const height = Math.max(1, Math.round(image.naturalHeight * scale));
+  const work = canvasContext(width, height);
+  work.context.drawImage(image, 0, 0, width, height);
+
+  const frame = await prepareOriginalFrame(file, url);
+  const furnitureLayer = canvasContext(width, height);
+  const s = width / frame.width;
+  furnitureLayer.context.drawImage(frame.canvas, frame.left * s, frame.top * s, frame.canvas.width * s, frame.canvas.height * s);
+  const alpha = furnitureLayer.context.getImageData(0, 0, width, height).data;
+  const furniture = new Uint8Array(width * height);
+  for (let i = 0; i < furniture.length; i++) furniture[i] = alpha[i * 4 + 3];
+
+  const ground = new Uint8Array(width * height);
+  const segFurniture = new Uint8Array(width * height);
+  try {
+    const segment = await getSceneSegmenter();
+    const { RawImage } = await import('@huggingface/transformers');
+    for (const { label, mask: raw } of await segment(await RawImage.fromCanvas(work.canvas))) {
+      const target = GROUND_LABELS.has(label) ? ground : FURNITURE_LABELS.has(label) ? segFurniture : null;
+      if (!target) continue;
+      const mask = raw.width === width && raw.height === height ? raw : await raw.resize(width, height);
+      for (let i = 0; i < target.length; i++) if (mask.data[i * mask.channels] > 127) target[i] = 1;
+    }
+  } catch (error) {
+    // Without scene labels the furniture is still locked; the model then also paints the ground.
+    console.error('Scene segmentation failed; keeping only the furniture.', error);
+  }
+
+  return { width, height, keep: buildKeep(width, height, furniture, ground, segFurniture, keepGround), frame, image };
+}
+
+/** The real photo with everything the model may change blanked to flat grey. */
+export function makeFillSource(analysis: PhotoAnalysis) {
+  const { image } = analysis;
+  const scale = Math.min(1, SEND_SIZE / Math.max(image.naturalWidth, image.naturalHeight));
+  const width = Math.round(image.naturalWidth * scale);
+  const height = Math.round(image.naturalHeight * scale);
+  const out = canvasContext(width, height);
+  out.context.drawImage(image, 0, 0, width, height);
+  const grey = canvasContext(width, height);
+  grey.context.fillStyle = '#808080';
+  grey.context.fillRect(0, 0, width, height);
+  grey.context.globalCompositeOperation = 'destination-in';
+  grey.context.drawImage(maskCanvas(analysis.width, analysis.height, analysis.keep, true), 0, 0, width, height);
+  out.context.drawImage(grey.canvas, 0, 0);
+  return out.canvas.toDataURL('image/jpeg', 0.95);
+}
+
+function greyscale(source: CanvasImageSource, sw: number, sh: number, width: number, height: number) {
+  const { context } = canvasContext(width, height);
+  const cover = Math.max(width / sw, height / sh);
+  context.drawImage(source, (width - sw * cover) / 2, (height - sh * cover) / 2, sw * cover, sh * cover);
+  const data = context.getImageData(0, 0, width, height).data;
+  const out = new Float32Array(width * height);
+  for (let i = 0; i < out.length; i++) out[i] = 0.3 * data[i * 4] + 0.59 * data[i * 4 + 1] + 0.11 * data[i * 4 + 2];
+  return out;
+}
+
+/** Puts the real furniture and ground back over the model's result. */
+export async function compositeLocked(analysis: PhotoAnalysis, generatedUrl: string) {
+  const generated = await loadImage(generatedUrl);
+  const { image, frame } = analysis;
+  const originalLong = Math.max(image.naturalWidth, image.naturalHeight);
+  const target = Math.min(4096, Math.max(originalLong, Math.max(generated.naturalWidth, generated.naturalHeight)));
+  const k = target / originalLong;
+  const width = Math.round(image.naturalWidth * k);
+  const height = Math.round(image.naturalHeight * k);
+
+  // Alignment: inside the kept area the model was given real pixels, so its result must match them.
+  const checkWidth = 160;
+  const checkHeight = Math.max(1, Math.round(checkWidth * height / width));
+  const keepSmall = canvasContext(checkWidth, checkHeight);
+  keepSmall.context.drawImage(maskCanvas(analysis.width, analysis.height, analysis.keep), 0, 0, checkWidth, checkHeight);
+  const keepData = keepSmall.context.getImageData(0, 0, checkWidth, checkHeight).data;
+  const inKeep = new Uint8Array(checkWidth * checkHeight);
+  for (let i = 0; i < inKeep.length; i++) inKeep[i] = keepData[i * 4 + 3] > 230 ? 1 : 0;
+  const score = correlation(
+    greyscale(image, image.naturalWidth, image.naturalHeight, checkWidth, checkHeight),
+    greyscale(generated, generated.naturalWidth, generated.naturalHeight, checkWidth, checkHeight),
+    inKeep,
+  );
+
+  const out = canvasContext(width, height);
+  const cover = Math.max(width / generated.naturalWidth, height / generated.naturalHeight);
+  out.context.drawImage(generated, (width - generated.naturalWidth * cover) / 2, (height - generated.naturalHeight * cover) / 2,
+    generated.naturalWidth * cover, generated.naturalHeight * cover);
+
+  // Real ground and furniture, with a slightly softened edge where they meet the new background.
+  const soft = canvasContext(width, height);
+  soft.context.filter = `blur(${Math.max(1.5, width * 0.0018).toFixed(1)}px)`;
+  soft.context.drawImage(maskCanvas(analysis.width, analysis.height, analysis.keep), 0, 0, width, height);
+  soft.context.filter = 'none';
+  const layer = canvasContext(width, height);
+  layer.context.drawImage(image, 0, 0, width, height);
+  layer.context.globalCompositeOperation = 'destination-in';
+  layer.context.drawImage(soft.canvas, 0, 0);
+  out.context.drawImage(layer.canvas, 0, 0);
+
+  // Furniture last, from the full-resolution cutout, for crisp edges.
+  const fs = width / frame.width;
+  out.context.drawImage(frame.canvas, frame.left * fs, frame.top * fs, frame.canvas.width * fs, frame.canvas.height * fs);
+
+  return { dataUrl: out.canvas.toDataURL('image/jpeg', 0.95), score, aligned: score >= ALIGNMENT_THRESHOLD };
+}

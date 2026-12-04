@@ -74,6 +74,8 @@ export function getClosestAspectRatio(width: number, height: number): SupportedA
     '2:3': 2 / 3,
     '3:4': 3 / 4,
     '4:3': 4 / 3,
+    '4:5': 4 / 5,
+    '5:4': 5 / 4,
     '9:16': 9 / 16,
     '16:9': 16 / 9,
   };

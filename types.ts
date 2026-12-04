@@ -1,6 +1,6 @@
 export type ProcessStatus = 'idle' | 'processing' | 'completed' | 'error';
 
-export type SupportedAspectRatio = "1:1" | "3:2" | "2:3" | "3:4" | "4:3" | "9:16" | "16:9";
+export type SupportedAspectRatio = "1:1" | "3:2" | "2:3" | "3:4" | "4:3" | "4:5" | "5:4" | "9:16" | "16:9";
 
 export type Engine = 'original' | 'hybrid' | 'current';
 export type PhotoResult = Pick<ImageItem, 'status' | 'resultUrl' | 'seoKeywords' | 'processingTimeMs' | 'compositionKey' | 'backgroundUrl' | 'error' | 'model'>;
@@ -40,6 +40,8 @@ export interface FurnitureInsertion {
   source: string;
   orientation?: string;
   backgroundOnly?: boolean;
+  /** Image 1 has its background cut away as flat grey; fill only that area. */
+  fill?: boolean;
   aspectRatio?: SupportedAspectRatio;
 }
 

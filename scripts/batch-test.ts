@@ -1,5 +1,7 @@
 /*
- * Run the Original engine on a folder of product photos, exactly as the app does, and save the results.
+ * Run the Original engine's model requests on a folder of product photos and save the results.
+ * Note: this is the unlocked path. The app's locked mode (real furniture and ground kept, model fills
+ * only the background) needs the in-browser cutout and scene models, so test that in the app.
  *
  *   npx tsx scripts/batch-test.ts --photos ./test-photos --scene "A walled English cottage garden in June"
  *

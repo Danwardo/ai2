@@ -14,6 +14,7 @@ import {
 import { encodeCatalogueImage, imageFileExtension, generateSeoFilename, resizeImageToMax, urlToBase64 } from './services/imageProcessor';
 import { ImageItem, ReferenceScene, InsertionSettings } from './types';
 import { composeFurniture, getFurnitureCutout } from './services/furnitureCompositor';
+import { analysePhoto, makeFillSource, compositeLocked } from './services/lockedComposite';
 
 const SAMPLE_FURNITURE_URLS = [
   {
@@ -79,6 +80,8 @@ const App: React.FC = () => {
     setInsertionMode(next === 'cutout' ? 'cutout' : 'nano');
   };
   const [orientation, setOrientation] = useState('');
+  // Keep the real lawn or paving from each photo; the model only paints what is behind it.
+  const [keepRealGround, setKeepRealGround] = useState(true);
   const [varyViewpoints, setVaryViewpoints] = useState(true);
   const [useInspiration, setUseInspiration] = useState(false);
   const inspired = insertionMode === 'nano' && useInspiration && !!activeScene;
@@ -89,7 +92,7 @@ const App: React.FC = () => {
   const running = useRef(false);
   const compositionKey = (scene: ReferenceScene, sceneInspired = inspired) => JSON.stringify([
     scene.id, scene.sceneText ?? null, insertionMode === 'cutout' ? [settings.anchor, settings.customPoint, settings.scaleDepth, settings.lockGroundShadows] : null,
-    varyViewpoints, insertionMode, sceneInspired, insertionMode === 'nano' ? prompt.trim() : null,
+    varyViewpoints, insertionMode, sceneInspired, insertionMode === 'nano' ? prompt.trim() : null, keepRealGround,
     insertionMode === 'nano' ? orientation.trim() : null,
     varyViewpoints || insertionMode === 'nano' ? settings.performanceSpeed : null,
   ]);
@@ -186,6 +189,27 @@ const App: React.FC = () => {
     });
   };
 
+  // The app decides what stays: real furniture and ground are kept, only the area behind them is sent to
+  // the model as flat grey to fill, and the real pixels are put back afterwards. Framing, angle, lawn and
+  // shadows therefore always come from the photo. A result that no longer lines up is retried once.
+  const canLock = insertionMode === 'nano' && engine !== 'current' && !orientation.trim();
+  const lockedPhoto = async (item: ImageItem, setting: string, onModel: (model: string) => void) => {
+    setProgress('Finding the furniture and ground in ' + item.file.name + '…');
+    const analysis = await analysePhoto(item.file, item.previewUrl, keepRealGround);
+    const source = makeFillSource(analysis);
+    setProgress('Filling the background of ' + item.file.name + '…');
+    let score = 0;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const generated = await generateEmptyScene(setting, settings.performanceSpeed, undefined,
+        { source, aspectRatio: item.aspectRatio, fill: true }, engine, onModel);
+      const result = await compositeLocked(analysis, generated);
+      if (result.aligned) return result.dataUrl;
+      score = result.score;
+      console.warn(`Background fill for ${item.file.name} did not line up (match ${score.toFixed(2)}); retrying.`);
+    }
+    throw new Error(`Nano Banana moved the photo instead of only filling the background (match ${score.toFixed(2)}). Please try this photo again.`);
+  };
+
   // The February method: the shared scene is a finished photo. The selected product photo is edited into
   // the described setting, and that result becomes the location every other photo is matched to.
   const buildSceneFromPhoto = async (description: string) => {
@@ -203,9 +227,11 @@ const App: React.FC = () => {
         instructions: description,
       } : undefined;
       let model = '';
-      const result = await generateEmptyScene(description, settings.performanceSpeed, reference,
-        { source: await prepareSource(item), orientation: orientation.trim(), aspectRatio: item.aspectRatio },
-        engine, value => { model = value; });
+      const result = canLock && !reference
+        ? await lockedPhoto(item, description, value => { model = value; })
+        : await generateEmptyScene(description, settings.performanceSpeed, reference,
+          { source: await prepareSource(item), orientation: orientation.trim(), aspectRatio: item.aspectRatio },
+          engine, value => { model = value; });
       // Show the first photo straight away, then describe its location for the rest of the batch.
       setImages(prev => prev.map(img => img.id === item.id ? { ...img, status: 'completed', model, resultUrl: result } : img));
       firstDone = true;
@@ -294,7 +320,12 @@ const App: React.FC = () => {
           let background = sceneSource;
           let resultUrl: string;
           let model = '';
-          if (insertionMode === 'nano') {
+          if (insertionMode === 'nano' && canLock && !inspired && (!scene || scene.sceneText)) {
+            const setting = scene?.sceneText
+              ? scene.sceneText + (prompt.trim() && prompt.trim() !== scene.description ? '\nAlso: ' + prompt.trim() : '')
+              : prompt.trim();
+            resultUrl = await lockedPhoto(item, setting, value => { model = value; });
+          } else if (insertionMode === 'nano') {
             const [reference, source] = await Promise.all([
               scene && !scene.sceneText ? getReference() : undefined,
               prepareSource(item),
@@ -765,6 +796,14 @@ const App: React.FC = () => {
                 <input value={orientation} onChange={event => setOrientation(event.target.value)}
                   disabled={busy} maxLength={500} placeholder="Automatic · stay close to the source angle"
                   className="mt-2 block w-full rounded-xl border border-slate-700 bg-slate-950 p-2 text-xs" />
+                {orientation.trim() && engine !== 'current' && <span className="mt-1 block text-[11px] font-normal text-amber-300">Changing the angle means the model redraws the furniture, so the photo cannot be locked.</span>}
+              </label>
+            )}
+            {insertionMode === 'nano' && engine !== 'current' && (
+              <label className="flex items-start gap-2 text-xs text-slate-300">
+                <input type="checkbox" checked={keepRealGround} disabled={busy}
+                  onChange={event => setKeepRealGround(event.target.checked)} className="mt-0.5" />
+                <span><strong className="text-slate-200">Keep the real lawn or paving from my photos</strong> (recommended). The furniture, the ground under it and its shadows stay exactly as photographed; only what is behind them is replaced. Untick to let the model create new ground.</span>
               </label>
             )}
             {!direct && <>

@@ -60,7 +60,7 @@ app.post('/api/scene/generate', async (req, res) => {
 
     const sizeMap: Record<string, string> = { turbo: '1K', studio: '2K', ultra: '4K' };
     const imageSize = sizeMap[speed] || '1K';
-    const allowedRatios = ['1:1', '3:2', '2:3', '3:4', '4:3', '9:16', '16:9'];
+    const allowedRatios = ['1:1', '3:2', '2:3', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9'];
     const ratio = furniture?.aspectRatio || requestedRatio;
     const aspectRatio = ratio && allowedRatios.includes(ratio) ? ratio : '4:3';
     if (engine !== 'current' && !furniture?.backgroundOnly) {

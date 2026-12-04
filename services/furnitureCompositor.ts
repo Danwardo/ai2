@@ -19,8 +19,8 @@ function canvasContext(width: number, height: number) {
   return { canvas, context };
 }
 
-async function loadSegmenter() {
-  const { AutoModel, AutoProcessor, RawImage, env } = await import('@huggingface/transformers');
+/** Points the in-browser model runtime at the bundled WebAssembly files. */
+export function configureRuntime(env: { backends: { onnx?: { wasm?: { wasmPaths?: unknown; proxy?: boolean } } } }) {
   const wasm = env.backends.onnx?.wasm;
   if (wasm) {
     wasm.wasmPaths = {
@@ -29,6 +29,11 @@ async function loadSegmenter() {
     };
     wasm.proxy = true;
   }
+}
+
+async function loadSegmenter() {
+  const { AutoModel, AutoProcessor, RawImage, env } = await import('@huggingface/transformers');
+  configureRuntime(env);
   const id = 'studioludens/birefnet-lite-512';
   const options = { dtype: 'fp32' as const, device: 'wasm' as const };
   const [model, processor] = await Promise.all([
