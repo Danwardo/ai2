@@ -9,7 +9,7 @@ const product = { source: 'data:image/jpeg;base64,AA==', aspectRatio: '3:2' };
 test('first photo: plain background swap that keeps the real photograph', () => {
   const { systemInstruction, text } = originalBrief('a walled cottage garden', undefined, product);
   assert.match(systemInstruction, /Keep the camera/);
-  assert.match(text, /^Replace only the background of this photograph with: a walled cottage garden\./);
+  assert.match(text, /^Replace only the background of this photograph with this setting: a walled cottage garden/);
   assert.match(text, /Keep the furniture, its size, position and crop/);
   assert.match(text, /Do not change any other part of the photograph\.$/);
 });
@@ -46,7 +46,7 @@ test('final image is the last non-thought image', () => {
   assert.equal(finalImage({ candidates: [] }), undefined);
 });
 
-import { generateOriginal } from '../services/originalGenerate.ts';
+import { generateOriginal, describeScene } from '../services/originalGenerate.ts';
 
 function fakeClient(fail = {}) {
   const calls = [];
@@ -86,13 +86,12 @@ test('request: falls back only when a model is unavailable', async () => {
   assert.equal((await generateOriginal(fast, { engine: 'hybrid', description: 'g', imageSize: '2K', aspectRatio: '3:2', furniture: product })).model, 'gemini-nano-banana-2.1');
 });
 
-test('shared scene is cleared of furniture before it is used as a reference', async () => {
-  const { text, systemInstruction } = originalBrief('g', { source: 'x', viewpoint: '', clear: true });
-  assert.equal(systemInstruction, undefined);
-  assert.match(text, /Remove all the furniture/);
-  const client = fakeClient();
-  await generateOriginal(client, { engine: 'original', description: 'g', imageSize: '2K', aspectRatio: '3:2',
-    reference: { source: scene, viewpoint: '', clear: true } });
-  assert.equal(client.calls[0].contents.parts.length, 2);
-  assert.equal(client.calls[0].contents.parts[0].inlineData.data, 'U0NFTkU=');
+test('shared scene travels as words, and each photo builds it for its own camera', async () => {
+  const { text } = originalBrief('A rose arch behind the set, foxgloves to the right.', undefined, product);
+  assert.match(text, /this setting: A rose arch/);
+  assert.match(text, /own camera position, height and angle/);
+  const client = { calls: [], models: { async generateContent(req) { this.calls = this.calls || []; client.calls.push(req); return { text: ' A lawn. ' }; } } };
+  assert.equal(await describeScene(client, scene), 'A lawn.');
+  assert.equal(client.calls[0].model, 'gemini-4-hydrogen');
+  assert.match(client.calls[0].config.systemInstruction, /Ignore the furniture and the lighting/);
 });

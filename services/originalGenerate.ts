@@ -2,6 +2,7 @@ import type { GoogleGenAI } from '@google/genai';
 import type { FurnitureInsertion } from '../types.ts';
 import { originalBrief } from './originalEngine.ts';
 import { finalImage } from './modelResponse.ts';
+import { sceneDescriptionInstruction } from './originalEngine.ts';
 
 // Nano Banana Pro is the model the February app was built on: GA id first, then the preview id.
 export const PRO_IMAGE_MODELS = ['gemini-3-pro-image', 'gemini-3-pro-image-preview'];
@@ -12,7 +13,7 @@ export interface OriginalRequest {
   description: string;
   imageSize: string;
   aspectRatio: string;
-  reference?: { source: string; viewpoint: string; inspiration?: boolean; instructions?: string; clear?: boolean };
+  reference?: { source: string; viewpoint: string; inspiration?: boolean; instructions?: string };
   furniture?: FurnitureInsertion;
 }
 
@@ -50,4 +51,16 @@ export async function generateOriginal(client: GoogleGenAI, request: OriginalReq
       if (!unavailable || i === models.length - 1) throw err;
     }
   }
+}
+
+export const TEXT_MODEL = 'gemini-4-hydrogen';
+
+/** Written description of the first finished photo's location, shared by the rest of the batch. */
+export async function describeScene(client: GoogleGenAI, image: string) {
+  const result = await client.models.generateContent({
+    model: TEXT_MODEL,
+    contents: [{ inlineData: parseDataUrl(image) }, 'Describe this place.'],
+    config: { systemInstruction: sceneDescriptionInstruction },
+  });
+  return (result.text || '').trim();
 }

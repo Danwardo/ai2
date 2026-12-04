@@ -47,6 +47,8 @@ export interface ReferenceScene {
   model?: string;
   /** Set when the scene is a finished product photo (the February master method). */
   sourceItemId?: string;
+  /** Written description of the location, used instead of an image so each photo gets its own perspective. */
+  sceneText?: string;
   id: string;
   title: string;
   previewUrl: string;

@@ -1,4 +1,4 @@
-import { generateOriginal } from './services/originalGenerate.ts';
+import { generateOriginal, describeScene } from './services/originalGenerate.ts';
 import { finalImage } from './services/modelResponse.ts';
 import path from 'node:path';
 import express from 'express';
@@ -48,7 +48,7 @@ app.post('/api/scene/generate', async (req, res) => {
       engine?: string;
       description?: string;
       speed?: 'turbo' | 'studio' | 'ultra';
-      reference?: { source: string; viewpoint: string; inspiration?: boolean; instructions?: string; clear?: boolean };
+      reference?: { source: string; viewpoint: string; inspiration?: boolean; instructions?: string };
       furniture?: FurnitureInsertion;
       aspectRatio?: string;
     };
@@ -206,6 +206,26 @@ Reply with exactly PASS if acceptable, or FIX: followed by a concrete correction
     const status = typeof error?.status === 'number' && error.status >= 400 ? error.status : 500;
     console.error('Scene generation failed:', error);
     res.status(status).json({ error: error?.message || 'Failed to generate scene.' });
+  }
+});
+
+app.post('/api/scene/describe', async (req, res) => {
+  try {
+    const { image } = req.body as { image?: string };
+    if (!image || !/^data:image\/(jpeg|png|webp);base64,/i.test(image)) {
+      res.status(400).json({ error: 'A photograph is required.' });
+      return;
+    }
+    const description = await describeScene(getGenAIClient(), image);
+    if (!description) {
+      res.status(502).json({ error: 'The scene could not be described. Please try again.' });
+      return;
+    }
+    res.json({ description });
+  } catch (err) {
+    console.error('Scene description failed:', err);
+    const e = err as { status?: number; message?: string };
+    res.status(e.status && e.status >= 400 && e.status < 600 ? e.status : 500).json({ error: e.message || 'The scene could not be described.' });
   }
 });
 

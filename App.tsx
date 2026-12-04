@@ -5,6 +5,7 @@ import PlacementControls from './components/PlacementControls';
 import ImageViewer from './components/ImageViewer';
 import { 
   generateEmptyScene,
+  describeScene,
   fileToBase64, 
   getClosestAspectRatio, 
   SupportedAspectRatio, 
@@ -87,7 +88,7 @@ const App: React.FC = () => {
   const [actionError, setActionError] = useState('');
   const running = useRef(false);
   const compositionKey = (scene: ReferenceScene, sceneInspired = inspired) => JSON.stringify([
-    scene.id, insertionMode === 'cutout' ? [settings.anchor, settings.customPoint, settings.scaleDepth, settings.lockGroundShadows] : null,
+    scene.id, scene.sceneText ?? null, insertionMode === 'cutout' ? [settings.anchor, settings.customPoint, settings.scaleDepth, settings.lockGroundShadows] : null,
     varyViewpoints, insertionMode, sceneInspired, insertionMode === 'nano' ? prompt.trim() : null,
     insertionMode === 'nano' ? orientation.trim() : null,
     varyViewpoints || insertionMode === 'nano' ? settings.performanceSpeed : null,
@@ -205,15 +206,16 @@ const App: React.FC = () => {
       const result = await generateEmptyScene(description, settings.performanceSpeed, reference,
         { source: await prepareSource(item), orientation: orientation.trim(), aspectRatio: item.aspectRatio },
         engine, value => { model = value; });
-      // Show the first photo straight away, then clear its furniture to make the shared location.
+      // Show the first photo straight away, then describe its location for the rest of the batch.
       setImages(prev => prev.map(img => img.id === item.id ? { ...img, status: 'completed', model, resultUrl: result } : img));
       firstDone = true;
-      const emptyScene = await generateEmptyScene(description, settings.performanceSpeed,
-        { source: result, viewpoint: '', clear: true }, undefined, engine, undefined, item.aspectRatio);
+      // Share the place as words, not as a picture: an image reference gets pasted behind every photo
+      // unchanged, while a description lets each photo get a background built for its own camera.
+      const sceneText = await describeScene(result);
       const scene: ReferenceScene = {
         id: crypto.randomUUID(),
         title: 'Scene from ' + item.file.name.replace(/\.[^.]+$/, ''),
-        model, description, previewUrl: emptyScene, base64: emptyScene, sourceItemId: item.id,
+        model, description, previewUrl: result, base64: result, sourceItemId: item.id, sceneText,
       };
       setUseInspiration(false);
       setActiveScene(scene);
@@ -294,10 +296,13 @@ const App: React.FC = () => {
           let model = '';
           if (insertionMode === 'nano') {
             const [reference, source] = await Promise.all([
-              scene ? getReference() : undefined,
+              scene && !scene.sceneText ? getReference() : undefined,
               prepareSource(item),
             ]);
-            resultUrl = await generateEmptyScene(scene?.description || scene?.title || prompt.trim(), settings.performanceSpeed, reference ? {
+            const setting = scene?.sceneText
+              ? scene.sceneText + (prompt.trim() && prompt.trim() !== scene.description ? '\nAlso: ' + prompt.trim() : '')
+              : scene?.description || scene?.title || prompt.trim();
+            resultUrl = await generateEmptyScene(setting, settings.performanceSpeed, reference ? {
               source: reference,
               viewpoint,
               inspiration: inspired,
@@ -534,7 +539,19 @@ const App: React.FC = () => {
             {busy && progress === 'Generating background…' &&
               <p role="status" className="text-xs text-slate-400">{insertionMode === 'nano' && engine !== 'current' ? 'Replacing the background of your selected photo.' : 'Creating your background with Nano Banana.'}</p>}
             {actionError && <p role="alert" className="text-sm text-red-300">{actionError}</p>}
-            {activeScene && <p className="text-sm text-slate-300">{inspired ? 'Insert furniture directly below, or use the button above to replace the reference with a new scene.' : activeScene.sourceItemId ? 'Scene ready. Happy with it? Place the rest of your photos in this scene below. Not quite right? Create a new one.' : 'Scene ready. Add your furniture photos below.'}</p>}
+            {activeScene && <p className="text-sm text-slate-300">{inspired ? 'Insert furniture directly below, or use the button above to replace the reference with a new scene.' : activeScene.sourceItemId ? 'Scene ready. Happy with it? Place the rest of your photos below: each gets this garden built around its own camera angle. Not quite right? Create a new one.' : 'Scene ready. Add your furniture photos below.'}</p>}
+            {activeScene?.sceneText && !inspired && (
+              <details className="text-xs text-slate-300">
+                <summary className="cursor-pointer text-slate-200">The garden every photo is built from (editable)</summary>
+                <textarea
+                  value={activeScene.sceneText}
+                  onChange={event => setActiveScene({ ...activeScene, sceneText: event.target.value })}
+                  rows={7}
+                  disabled={busy}
+                  className="mt-2 w-full rounded-lg bg-slate-950/70 border border-slate-700 p-2 text-xs text-slate-200"
+                />
+              </details>
+            )}
           </form>
           <ReferenceSceneManager
             showManualPlacement={insertionMode === 'cutout'}
@@ -762,7 +779,7 @@ const App: React.FC = () => {
             </label>
             <p className="text-xs text-slate-400">
               {insertionMode === 'nano' && engine !== 'current' && !inspired
-                ? (varyViewpoints ? 'Each photo keeps its own camera angle and may show a neighbouring part of the same garden.' : 'Each photo keeps its own camera angle and shows the approved view of the garden.')
+                ? (activeScene?.sceneText ? 'Each photo gets this garden built for its own camera angle, so the perspective always matches.' : varyViewpoints ? 'Each photo keeps its own camera angle and may show a neighbouring part of the same garden.' : 'Each photo keeps its own camera angle and shows the approved view of the garden.')
                 : inspired ? (varyViewpoints ? 'Every photo gets a fresh view of the same location.' : 'Each photo draws on this reference. For a shared view, create a new background above first.') : varyViewpoints ? 'The first photo uses the approved view. Later photos move to other spots in the same garden.' : (insertionMode === 'nano' ? 'Uses the same garden view as a reference for every photo.' : 'Reuses one background image across the entire batch.')}
             </p>
 

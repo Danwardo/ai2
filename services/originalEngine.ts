@@ -24,18 +24,9 @@ const system = `You are a precise photo compositor. You change the background of
 6. Add no furniture, people or props, and never complete a piece that the frame cuts off.`;
 
 export function originalBrief(description: string, reference?: {
-  viewpoint: string; inspiration?: boolean; instructions?: string; clear?: boolean
+  viewpoint: string; inspiration?: boolean; instructions?: string
 }, product?: FurnitureInsertion) {
   const setting = (reference ? reference.instructions : description)?.trim() || '';
-
-  if (reference?.clear) {
-    // Turns the first finished photo into the shared location. It must hold no furniture: when the
-    // reference already shows the finished set, the model copies it instead of editing the next photo.
-    return {
-      systemInstruction: undefined,
-      text: 'Remove all the furniture from this photograph: every chair, table and anything standing on them. Fill the space with the ground and planting that would be behind them, continuing their texture, light and shadows. Do not change any other part of the photograph.',
-    };
-  }
 
   if (!product) {
     // Only used when there is no product photo to build around (not the recommended path).
@@ -47,7 +38,8 @@ export function originalBrief(description: string, reference?: {
 
   const lines: string[] = [];
   if (!reference) {
-    lines.push(`Replace only the background of this photograph with: ${setting}.`);
+    lines.push(`Replace only the background of this photograph with this setting: ${setting}`);
+    lines.push('Build the surroundings for this photograph\'s own camera position, height and angle, with matching perspective and horizon. A view looking down shows mostly the ground around the furniture; a lower view shows more of the garden behind it.');
   } else if (reference.inspiration) {
     lines.push('Image 1 is the product photograph. Image 2 is a location photo to use as inspiration.');
     lines.push('Replace only the background of image 1 with a location in the spirit of image 2: the same kind of planting, materials and season, seen from image 1\'s camera.');
@@ -71,3 +63,13 @@ export function originalBrief(description: string, reference?: {
 
   return { systemInstruction: system, text: lines.join('\n') };
 }
+
+/*
+ * Sharing a location across a batch. Sending the first finished photo (or an empty version of it) as an
+ * image made the model paste that same backdrop behind every photo, whatever its camera angle. A
+ * written description of the place lets each photo get its own background, built for its own
+ * perspective, while the garden stays recognisably the same.
+ */
+export const sceneDescriptionInstruction = `Describe the place in this photograph so that another photographer could find the same garden and photograph it from other angles. Ignore the furniture and the lighting.
+Cover: the ground surface under and around the furniture; what stands behind and to each side of the furniture (arches, trellis, walls, fences, paths, hedges, trees) and roughly where; the planting with plant types, flower colours and heights; what lies further back; the season.
+Write 90 to 150 words of plain, factual prose in British English. No adjectives of praise or mood.`;

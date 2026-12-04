@@ -5,7 +5,7 @@ export type { SupportedAspectRatio };
 export async function generateEmptyScene(
   description: string,
   speed: PerformanceSpeed,
-  reference?: { source: string; viewpoint: string; inspiration?: boolean; instructions?: string; clear?: boolean },
+  reference?: { source: string; viewpoint: string; inspiration?: boolean; instructions?: string },
   furniture?: FurnitureInsertion,
   engine: Engine = "current",
   onModel?: (model: string) => void,
@@ -24,6 +24,17 @@ export async function generateEmptyScene(
 
   if (payload.model) onModel?.(payload.model);
   return payload.dataUrl;
+}
+
+export async function describeScene(image: string): Promise<string> {
+  const response = await fetch('/api/scene/describe', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ image }),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok || !payload.description) throw new Error(payload.error || 'The scene could not be described.');
+  return payload.description;
 }
 
 export async function generateSeoKeywords(imageContent: string, prompt: string): Promise<string> {
