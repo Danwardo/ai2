@@ -44,12 +44,13 @@ function parseDataUrl(dataUrl: string): { data: string; mimeType: string } {
 
 app.post('/api/scene/generate', async (req, res) => {
   try {
-    const { engine = 'original', description, speed = 'turbo', reference, furniture } = req.body as {
+    const { engine = 'original', description, speed = 'turbo', reference, furniture, aspectRatio: requestedRatio } = req.body as {
       engine?: string;
       description?: string;
       speed?: 'turbo' | 'studio' | 'ultra';
-      reference?: { source: string; viewpoint: string; inspiration?: boolean; instructions?: string };
+      reference?: { source: string; viewpoint: string; inspiration?: boolean; instructions?: string; clear?: boolean };
       furniture?: FurnitureInsertion;
+      aspectRatio?: string;
     };
 
     if (!description && !reference?.source) {
@@ -60,8 +61,8 @@ app.post('/api/scene/generate', async (req, res) => {
     const sizeMap: Record<string, string> = { turbo: '1K', studio: '2K', ultra: '4K' };
     const imageSize = sizeMap[speed] || '1K';
     const allowedRatios = ['1:1', '3:2', '2:3', '3:4', '4:3', '9:16', '16:9'];
-    const aspectRatio = furniture?.aspectRatio && allowedRatios.includes(furniture.aspectRatio)
-      ? furniture.aspectRatio : '4:3';
+    const ratio = furniture?.aspectRatio || requestedRatio;
+    const aspectRatio = ratio && allowedRatios.includes(ratio) ? ratio : '4:3';
     if (engine !== 'current' && !furniture?.backgroundOnly) {
       const inputs = [furniture?.source, reference?.source].filter((x): x is string => x !== undefined);
       if ((furniture && !furniture.source) || (reference && !reference.source) ||

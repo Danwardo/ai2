@@ -103,6 +103,14 @@ const firstPhoto = load(first);
 const master = await generateOriginal(client, { engine, description: scene, imageSize, aspectRatio: firstPhoto.aspectRatio, furniture: firstPhoto });
 if (!master.image?.data) throw new Error('No image returned for the scene photo.');
 const masterUrl = `data:${master.image.mimeType || 'image/png'};base64,${master.image.data}`;
+// The shared location is the first photo with its furniture cleared, so nothing can be copied from it.
+t = Date.now();
+const cleared = await generateOriginal(client, { engine, description: scene, imageSize, aspectRatio: firstPhoto.aspectRatio,
+  reference: { source: masterUrl, viewpoint: '', clear: true } });
+if (!cleared.image?.data) throw new Error('No image returned for the empty scene.');
+const sceneUrl = `data:${cleared.image.mimeType || 'image/png'};base64,${cleared.image.data}`;
+save('00-scene-empty', cleared.image);
+console.log(`empty  scene  ${((Date.now() - t) / 1000).toFixed(1)}s`);
 report.push({ photo: first, seconds: (Date.now() - t) / 1000, model: master.model, file: save('00-scene-' + path.parse(first).name, master.image) });
 console.log(`scene  ${first}  ${report[0].seconds.toFixed(1)}s  ${master.model}`);
 
@@ -115,7 +123,7 @@ await Promise.all(Array.from({ length: Math.min(concurrency, rest.length) }, asy
       const p = load(photo);
       const { model, image } = await generateOriginal(client, {
         engine, description: scene, imageSize, aspectRatio: p.aspectRatio, furniture: p,
-        reference: { source: masterUrl, viewpoint: vary ? 'neighbouring' : '', instructions: scene },
+        reference: { source: sceneUrl, viewpoint: vary ? 'neighbouring' : '', instructions: scene },
       });
       if (!image?.data) throw new Error('No image returned');
       const file = save(String(i + 1).padStart(2, '0') + '-' + path.parse(photo).name, image);

@@ -24,9 +24,18 @@ const system = `You are a precise photo compositor. You change the background of
 6. Add no furniture, people or props, and never complete a piece that the frame cuts off.`;
 
 export function originalBrief(description: string, reference?: {
-  viewpoint: string; inspiration?: boolean; instructions?: string
+  viewpoint: string; inspiration?: boolean; instructions?: string; clear?: boolean
 }, product?: FurnitureInsertion) {
   const setting = (reference ? reference.instructions : description)?.trim() || '';
+
+  if (reference?.clear) {
+    // Turns the first finished photo into the shared location. It must hold no furniture: when the
+    // reference already shows the finished set, the model copies it instead of editing the next photo.
+    return {
+      systemInstruction: undefined,
+      text: 'Remove all the furniture from this photograph: every chair, table and anything standing on them. Fill the space with the ground and planting that would be behind them, continuing their texture, light and shadows. Do not change any other part of the photograph.',
+    };
+  }
 
   if (!product) {
     // Only used when there is no product photo to build around (not the recommended path).
@@ -45,9 +54,9 @@ export function originalBrief(description: string, reference?: {
     lines.push('Do not copy any furniture, parasols or props from image 2.');
     if (setting) lines.push(`Setting notes: ${setting}`);
   } else {
-    lines.push('Image 1 is the product photograph. Image 2 is the approved location for this batch.');
-    lines.push('Replace only the background of image 1 with the location in image 2, seen from image 1\'s camera position and angle, as if both photos were taken minutes apart in the same place.');
-    lines.push('From image 2 take only the place itself: its lawn, paving, planting, walls, trees and season. Do not copy any furniture, parasols or props from image 2.');
+    lines.push('Image 1 is the product photograph to edit. Image 2 is an empty view of the location for this batch.');
+    lines.push('Replace only the background of image 1 with that location, seen from image 1\'s own camera position and angle. The result keeps image 1\'s composition and framing.');
+    lines.push('From image 2 take only the place itself: its lawn, paving, planting, walls, trees and season.');
     if (reference.viewpoint) lines.push('Image 1\'s camera may face a neighbouring part of the same garden, so show whatever part of that place this angle would naturally see.');
     if (setting) lines.push(`Setting notes: ${setting}`);
   }

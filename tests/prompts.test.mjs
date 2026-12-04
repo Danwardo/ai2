@@ -16,9 +16,9 @@ test('first photo: plain background swap that keeps the real photograph', () => 
 
 test('batch photos: matched to the approved scene, nothing copied from it', () => {
   const { text } = originalBrief('ignored', { viewpoint: 'any', instructions: 'walled garden' }, product);
-  assert.match(text, /approved location for this batch/);
-  assert.match(text, /seen from image 1's camera position and angle/);
-  assert.match(text, /Do not copy any furniture/);
+  assert.match(text, /empty view of the location/);
+  assert.match(text, /keeps image 1's composition/);
+  assert.match(text, /seen from image 1's own camera position and angle/);
   assert.match(text, /neighbouring part of the same garden/);
   assert.match(text, /Setting notes: walled garden/);
   const fixed = originalBrief('x', { viewpoint: '', instructions: '' }, product).text;
@@ -71,7 +71,7 @@ test('request: product photo first, scene second, one call, Pro at 2K', async ()
   assert.equal(req.contents.parts[0].inlineData.data, 'AA==');
   assert.equal(req.contents.parts[1].inlineData.data, 'U0NFTkU=');
   assert.equal(req.contents.parts[1].inlineData.mimeType, 'image/jpeg');
-  assert.match(req.contents.parts[2].text, /approved location/);
+  assert.match(req.contents.parts[2].text, /empty view of the location/);
   assert.equal(out.image.data, 'final');
 });
 
@@ -84,4 +84,15 @@ test('request: falls back only when a model is unavailable', async () => {
   assert.equal(quota.calls.length, 1);
   const fast = fakeClient();
   assert.equal((await generateOriginal(fast, { engine: 'hybrid', description: 'g', imageSize: '2K', aspectRatio: '3:2', furniture: product })).model, 'gemini-nano-banana-2.1');
+});
+
+test('shared scene is cleared of furniture before it is used as a reference', async () => {
+  const { text, systemInstruction } = originalBrief('g', { source: 'x', viewpoint: '', clear: true });
+  assert.equal(systemInstruction, undefined);
+  assert.match(text, /Remove all the furniture/);
+  const client = fakeClient();
+  await generateOriginal(client, { engine: 'original', description: 'g', imageSize: '2K', aspectRatio: '3:2',
+    reference: { source: scene, viewpoint: '', clear: true } });
+  assert.equal(client.calls[0].contents.parts.length, 2);
+  assert.equal(client.calls[0].contents.parts[0].inlineData.data, 'U0NFTkU=');
 });

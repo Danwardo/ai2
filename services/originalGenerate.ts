@@ -12,7 +12,7 @@ export interface OriginalRequest {
   description: string;
   imageSize: string;
   aspectRatio: string;
-  reference?: { source: string; viewpoint: string; inspiration?: boolean; instructions?: string };
+  reference?: { source: string; viewpoint: string; inspiration?: boolean; instructions?: string; clear?: boolean };
   furniture?: FurnitureInsertion;
 }
 

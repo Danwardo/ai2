@@ -142,25 +142,44 @@ export async function encodeCatalogueImage(source: string, maxWidth = Infinity, 
   image.src = source;
   await image.decode();
   const scale = Math.min(1, maxWidth / image.naturalWidth, maxHeight / image.naturalHeight);
-  if (scale === 1 && /^data:image\/(webp|jpeg);base64,/.test(source) && source.length <= 480000) return source;
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
-  canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Could not prepare the catalogue image.');
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-  const targetBytes = Math.max(240000, canvas.width * canvas.height * 0.14);
-  let encoded: Blob | null = null;
   const fullSize = maxWidth === Infinity && maxHeight === Infinity;
-  const qualities = fullSize ? [0.92, 0.88] : [0.88, 0.82, 0.76];
+  if (scale === 1 && /^data:image\/(webp|jpeg);base64,/.test(source) && (!fullSize || source.length <= 480000)) return source;
+  const width = Math.max(1, Math.round(image.naturalWidth * scale));
+  const height = Math.max(1, Math.round(image.naturalHeight * scale));
+
+  // Downscale in halving steps: one large jump makes foliage shimmer and look crunchy.
+  let current: HTMLCanvasElement | HTMLImageElement = image;
+  let w = image.naturalWidth, h = image.naturalHeight;
+  while (w / 2 >= width && h / 2 >= height) {
+    w = Math.round(w / 2); h = Math.round(h / 2);
+    current = drawScaled(current, w, h);
+  }
+  const canvas = drawScaled(current, width, height);
+
+  // Web copy: one high quality setting, no file-size target. Squeezing to a byte budget is what
+  // produced the blotchy greenery. Full-size cutout composites keep their previous behaviour.
+  let encoded: Blob | null = null;
+  const qualities = fullSize ? [0.92, 0.88] : [0.9];
+  const targetBytes = Math.max(240000, width * height * 0.14);
   for (const quality of qualities) {
     encoded = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/webp', quality));
     if (!encoded) throw new Error('Could not encode the catalogue image.');
-    if (encoded.size <= targetBytes || encoded.type !== 'image/webp') break;
+    if (!fullSize || encoded.size <= targetBytes || encoded.type !== 'image/webp') break;
   }
   if (!encoded) throw new Error('Could not encode the catalogue image.');
   const result = await fileToBase64(new File([encoded], 'catalogue', { type: encoded.type }));
   return scale === 1 && source.length < result.length ? source : result;
+}
+
+function drawScaled(source: HTMLCanvasElement | HTMLImageElement, width: number, height: number) {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Could not prepare the catalogue image.');
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(source, 0, 0, width, height);
+  return canvas;
 }
 

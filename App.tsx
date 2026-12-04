@@ -193,6 +193,7 @@ const App: React.FC = () => {
     const index = images.findIndex(img => img.id === item.id);
     const started = performance.now();
     setImages(prev => prev.map(img => img.id === item.id ? { ...img, status: 'processing', error: null, resultUrl: null } : img));
+    let firstDone = false;
     try {
       const reference = inspired && activeScene ? {
         source: await resizeImageToMax(activeScene.base64 || activeScene.previewUrl, 2048, 0.95),
@@ -204,10 +205,15 @@ const App: React.FC = () => {
       const result = await generateEmptyScene(description, settings.performanceSpeed, reference,
         { source: await prepareSource(item), orientation: orientation.trim(), aspectRatio: item.aspectRatio },
         engine, value => { model = value; });
+      // Show the first photo straight away, then clear its furniture to make the shared location.
+      setImages(prev => prev.map(img => img.id === item.id ? { ...img, status: 'completed', model, resultUrl: result } : img));
+      firstDone = true;
+      const emptyScene = await generateEmptyScene(description, settings.performanceSpeed,
+        { source: result, viewpoint: '', clear: true }, undefined, engine, undefined, item.aspectRatio);
       const scene: ReferenceScene = {
         id: crypto.randomUUID(),
         title: 'Scene from ' + item.file.name.replace(/\.[^.]+$/, ''),
-        model, description, previewUrl: result, base64: result, sourceItemId: item.id,
+        model, description, previewUrl: emptyScene, base64: emptyScene, sourceItemId: item.id,
       };
       setUseInspiration(false);
       setActiveScene(scene);
@@ -220,6 +226,7 @@ const App: React.FC = () => {
       return scene;
     } catch (error) {
       const message = error instanceof Error ? error.message : 'The scene could not be created.';
+      if (firstDone) throw new Error('The first photo is done, but the shared scene could not be prepared from it. Please try again. ' + message);
       setImages(prev => prev.map(img => img.id === item.id ? { ...img, status: 'error', error: message } : img));
       throw error;
     }
@@ -406,7 +413,8 @@ const App: React.FC = () => {
         for (const web of [false, true]) {
           if (web ? !saveWebSize : !saveFullSize) continue;
           try {
-            const data = web ? await encodeCatalogueImage(url, 1920, 1080) : url;
+            // Web copy: 1920px on the long edge, resized from the full-size image.
+            const data = web ? await encodeCatalogueImage(url, 1920, 1920) : url;
             const link = document.createElement('a');
             link.href = data;
             link.download = generateSeoFilename(useSeoNaming ? keywords : '', item.file.name, index, web, imageFileExtension(data));
