@@ -13,7 +13,7 @@ import {
 import { encodeCatalogueImage, imageFileExtension, generateSeoFilename, resizeImageToMax, urlToBase64 } from './services/imageProcessor';
 import { PhotoStages, RejectedAttempt, ImageItem, ReferenceScene, InsertionSettings, type GroundMode, type FurnitureInsertion } from './types';
 import { composeFurniture, getFurnitureCutout } from './services/furnitureCompositor';
-import { analysePhoto, compositeLocked, alignModel, makeEditMask, makeRegionMask, compositeFurniture } from './services/lockedComposite';
+import { analysePhoto, compositeLocked, alignModel, makeEditMask, makeRegionMask, compositeFurniture, furnitureTouchesEdge, padPhoto, cropPadded } from './services/lockedComposite';
 import { ALIGN_THRESHOLD } from './services/registration';
 import { renderStages } from './services/stagedComposite';
 import { DEFAULT_STAGE_SETTINGS, type StageSettings } from './services/colourLogic';
@@ -70,8 +70,9 @@ const App: React.FC = () => {
   const [shareScenePhoto, setShareScenePhoto] = useState(() => readSetting('share-scene-photo') !== 'off');
   useEffect(() => writeSetting('share-scene-photo', shareScenePhoto ? 'on' : 'off'), [shareScenePhoto]);
   // A second, quick request that relights the real furniture on the new background, for stage 3.
-  const [relightPass, setRelightPass] = useState(() => readSetting('relight-pass') !== 'off');
-  useEffect(() => writeSetting('relight-pass', relightPass ? 'on' : 'off'), [relightPass]);
+  // Off from 2.5: the whole-photo edit relights the furniture itself.
+  const [relightPass, setRelightPass] = useState(() => readSetting('relight-pass-2.5') === 'on');
+  useEffect(() => writeSetting('relight-pass-2.5', relightPass ? 'on' : 'off'), [relightPass]);
   const [openWithTestPhotos, setOpenWithTestPhotos] = useState(() => readSetting('test-photos') !== 'off');
   useEffect(() => writeSetting('test-photos', openWithTestPhotos ? 'on' : 'off'), [openWithTestPhotos]);
   
@@ -88,7 +89,7 @@ const App: React.FC = () => {
   });
 
   const [insertionMode, setInsertionMode] = useState<'nano' | 'cutout'>('nano');
-  const [engine, setEngine] = useState<Engine>('hybrid');
+  const [engine, setEngine] = useState<Engine>('original');
   const selected = insertionMode === 'cutout' ? 'cutout' : engine;
   // Keep one result per method per upload. Switching never starts a paid request.
   const switchMethod = (next: Engine | 'cutout') => {
@@ -104,11 +105,12 @@ const App: React.FC = () => {
   };
   const [orientation, setOrientation] = useState('');
   // How stage 2 treats the ground: the real ground's outline holds the camera's height and tilt.
+  // Stored under a new name from 2.5, so the whole-photo edit is the starting point again.
   const [groundMode, setGroundMode] = useState<GroundMode>(() => {
-    const stored = readSetting('ground-mode');
-    return stored === 'keep' || stored === 'rebuild' ? stored : 'refresh';
+    const stored = readSetting('ground-mode-2.5');
+    return stored === 'refresh' || stored === 'keep' || stored === 'rebuild' ? stored : 'whole';
   });
-  useEffect(() => writeSetting('ground-mode', groundMode), [groundMode]);
+  useEffect(() => writeSetting('ground-mode-2.5', groundMode), [groundMode]);
   const [varyViewpoints, setVaryViewpoints] = useState(true);
   const [useInspiration, setUseInspiration] = useState(false);
   const inspired = insertionMode === 'nano' && useInspiration && !!activeScene;
@@ -236,7 +238,7 @@ const App: React.FC = () => {
   const lockedPhoto = async (item: ImageItem, setting: string, onModel: (model: string) => void,
     stageSettings: StageSettings = stageDefaults, mode: GroundMode = groundMode, sceneImage?: string,
   ): Promise<{ resultUrl: string; stages?: PhotoStages; rejected: RejectedAttempt[] }> => {
-    const keepGround = mode !== 'rebuild';
+    const keepGround = mode === 'refresh' || mode === 'keep';
     // Stage 1, the cutout (and the real ground, found by scene labels), runs in the browser. The masks are made from it.
     let analysis: Awaited<ReturnType<typeof analysePhoto>> | null = null;
     try {
@@ -253,7 +255,12 @@ const App: React.FC = () => {
     }
     // With no ground found there is nothing to hold the camera; repaint everything but the furniture.
     const used: GroundMode = keepGround && analysis.groundShare < 0.02 ? 'rebuild' : mode;
-    const request: FurnitureInsertion = used === 'rebuild'
+    // Whole-photo edit: when the furniture is cut off by the edge, send the photo framed in a grey border so
+    // Nano Banana has the room it would otherwise make by pulling the camera back.
+    const padded = used === 'whole' && furnitureTouchesEdge(analysis);
+    const request: FurnitureInsertion = used === 'whole'
+      ? { source: padded ? padPhoto(analysis) : source, aspectRatio: item.aspectRatio, refreshGround: true, padded, sceneImage }
+      : used === 'rebuild'
       ? { source, aspectRatio: item.aspectRatio, mask: makeEditMask(analysis, 'background'), sceneImage }
       : { source, aspectRatio: item.aspectRatio, mask: makeRegionMask(analysis, 'garden'), region: 'garden',
           groundReach: analysis.groundReach, sceneImage };
@@ -263,7 +270,7 @@ const App: React.FC = () => {
       const generated = await generateEmptyScene(setting, settings.performanceSpeed, undefined, request, engine, onModel);
       // The mask holds the furniture, but the model can still zoom or shift slightly. Measure that over the
       // furniture and undo it, keeping the photo's own crop; reject a changed angle or layout.
-      const aligned = await alignModel(analysis, generated);
+      const aligned = await alignModel(analysis, padded ? await cropPadded(generated) : generated);
       const { scale, shiftX, shiftY, score } = aligned.alignment;
       if (score < ALIGN_THRESHOLD) {
         rejected.push({ url: generated, score, scale, shiftX, shiftY });
@@ -328,8 +335,8 @@ const App: React.FC = () => {
       }
       const stages = await renderPhotoStages(item, {
         backgroundUrl, modelUrl, setting, keepGround, score,
-        alignment: { scale, shiftX, shiftY }, rawUrl: aligned.adjusted ? generated : undefined,
-        masked: true, sceneShared: !!sceneImage, relightUrl, relightScore,
+        alignment: { scale, shiftX, shiftY }, rawUrl: aligned.adjusted || padded ? generated : undefined, padded,
+        masked: used !== 'whole', sceneShared: !!sceneImage, relightUrl, relightScore,
         groundMode: used, groundReach: analysis.groundReach, groundShare: analysis.groundShare, gardenUrl, lawnScore,
       }, stageSettings);
       return { resultUrl: stages.finalUrl, stages, rejected };
@@ -787,6 +794,7 @@ const App: React.FC = () => {
             : 'not run'),
           stageSettings: item.stages?.settings,
           groundMode: item.stages?.groundMode,
+          sentInWiderFrame: item.stages?.padded,
           lawnReachesUpFrame: item.stages?.groundReach !== undefined && item.stages.groundReach < 1
             ? `${Math.round((1 - item.stages.groundReach) * 100)}%` : undefined,
           lawnShareOfFrame: item.stages?.groundShare !== undefined ? Math.round(item.stages.groundShare * 1000) / 1000 : undefined,
@@ -818,9 +826,9 @@ const App: React.FC = () => {
         'One folder per photo:',
         '  0-original          the photo as uploaded',
         '  1-cutout            the real furniture, exactly as photographed',
-        '  2-background        what the furniture is placed on: the garden pass with the lawn refreshed inside its outline',
+        '  2-background        what the real furniture is placed on: Nano Banana\'s edit of the whole photo, cropped and lined up',
         '  2c-relight-pass     Nano Banana relighting the real furniture on that background; stage 3 copies its light',
-        '  2a-nano-banana-raw  Nano Banana\'s image as returned, when it zoomed or shifted and had to be lined up',
+        '  2a-nano-banana-raw  Nano Banana\'s image as returned, when it was sent in a wider frame or had to be lined up',
         '  2b-garden-pass      the new garden painted only beyond the real lawn (the lawn\'s outline holds the camera)',
         '  x-rejected-attempt  results that could not be lined up (changed angle or layout), with their match in manifest.json',
         '  3-colour-cast       real furniture on the background, with the scene\'s light and colour',
@@ -1018,8 +1026,8 @@ const App: React.FC = () => {
               <Field label="Method">
                 <select value={insertionMode === 'cutout' ? 'cutout' : engine} disabled={busy} className={inputClass}
                   onChange={event => switchMethod(event.target.value as Engine | 'cutout')}>
-                  <option value="hybrid">Nano Banana 2.1 with a mask (recommended)</option>
-                  <option value="original">Nano Banana Pro with a mask</option>
+                  <option value="original">Nano Banana Pro (recommended)</option>
+                  <option value="hybrid">Nano Banana 2.1 (faster, lower quality)</option>
                   <option value="current">Previous: detailed instructions with a review pass</option>
                   <option value="cutout">Exact cutout on a generated background</option>
                 </select>
@@ -1041,21 +1049,24 @@ const App: React.FC = () => {
               )}
               {sceneFirst && (
                 <Field label="Ground and camera"
-                  hint={groundMode === 'rebuild'
-                    ? 'Nano Banana repaints the ground as well, so it chooses the camera height and tilt. Furniture may not sit right.'
-                    : 'Your real lawn\'s outline holds the camera height and tilt: the new garden starts where your lawn ends, from the same viewpoint.'}>
+                  hint={groundMode === 'whole'
+                    ? 'Nano Banana redraws the garden, lawn and light together, then your real furniture goes back on top. Photos with furniture cut off by the edge are sent in a wider frame and cropped back, so the camera stays put.'
+                    : groundMode === 'rebuild'
+                    ? 'Masked: Nano Banana repaints everything but the furniture, so it chooses the camera height and tilt. Furniture may not sit right.'
+                    : 'Masked, in separate passes: the new garden starts where your real lawn ends. Can look assembled.'}>
                   <select value={groundMode} disabled={busy} className={inputClass}
                     onChange={event => setGroundMode(event.target.value as GroundMode)}>
-                    <option value="refresh">Keep the photo's camera, refresh the lawn (recommended)</option>
-                    <option value="keep">Keep the photo's camera and the real lawn</option>
-                    <option value="rebuild">Repaint the ground too (camera can drift)</option>
+                    <option value="whole">Edit the whole photo in one go (recommended)</option>
+                    <option value="refresh">Masked passes: garden beyond the lawn, then refresh the lawn</option>
+                    <option value="keep">Masked: garden beyond the lawn, keep the real lawn</option>
+                    <option value="rebuild">Masked: repaint everything but the furniture</option>
                   </select>
                 </Field>
               )}
               {sceneFirst && (
                 <Toggle checked={relightPass} disabled={busy} onChange={setRelightPass}
                   label="Relight the furniture for the garden"
-                  description="One extra, quicker request per photo. Nano Banana relights your real furniture on the new background, and stage 3 copies only that light onto it." />
+                  description="An extra request per photo that relights your real furniture on the new background, for stage 3. Usually not needed with the whole-photo edit, which relights the furniture itself." />
               )}
               {!direct && !(sceneFirst && activeScene?.sceneText && !inspired) && (
                 <Field label="Batch backgrounds">

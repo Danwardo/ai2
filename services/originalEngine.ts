@@ -31,18 +31,27 @@ export function originalBrief(description: string, reference?: {
   if (product?.refreshGround) {
     // The app puts the real furniture back afterwards and only borrows the light the model gives it, so
     // the model may relight the furniture freely. It must keep the frame, or the result cannot be lined up.
+    // Cut-off furniture made Nano Banana Pro pull the camera back to show the whole set. A padded frame
+    // gives it that room, so it can keep the photograph where it is; the app crops the border off again.
+    const framing = product.padded ? [
+      'The photograph sits in the middle of a larger frame, inside a flat grey border. Keep the photograph\'s part of the frame exactly where it is, at the same size, with the same camera angle: do not zoom, shift or re-frame it.',
+      'Fill the grey border as well, continuing the photograph outward: complete the furniture where the photograph cuts it off, and continue the ground and the new surroundings, so the whole frame is one photograph.',
+    ] : [
+      'Keep the framing exactly: the same zoom, crop and camera angle. Where furniture is cut off by the edge of the photo, keep it cut off in exactly the same place. Do not zoom out or show more of it.',
+    ];
     return {
       systemInstruction: undefined,
       text: [
         'Edit this real photograph.',
-        'Keep the framing exactly: the same zoom, crop and camera angle. Where furniture is cut off by the edge of the photo, keep it cut off in exactly the same place. Do not zoom out or show more of it.',
+        ...framing,
         'Keep the furniture in exactly the same place, at the same size and angle, with its shape, slats, joints and grain.',
         'Relight the furniture for the new setting, as it would look photographed there: the colour of the light, soft shade where plants block the sun, its highlights, and a faint green bounce from the lawn.',
         'Recreate the ground the furniture stands on as a well-kept version of the same kind of surface (for a lawn: healthy, evenly mown grass), in the same place and perspective, with the furniture\'s shadows in the same places and directions.',
         `Replace everything behind the furniture with this setting: ${setting}`,
-        'Build the new surroundings for this camera\'s position, height and angle, with matching perspective and horizon.',
+        'Keep this camera\'s position, height and tilt: the new ground runs back from the furniture at the same angle as the ground in the photograph, and everything behind it is seen from that height, with matching perspective and horizon.',
         'Keep the direction of the light as in the photograph, and its focus, background blur, grain and contrast, so the result looks like one untouched frame from the same camera.',
         'Add no furniture, people or props.',
+        ...(product.sceneImage ? ['Image 2 is another photograph of the same garden, taken from a different position. Recreate that garden here: its walls, planting, flower colours, lawn and light, as this camera would see them. Do not copy its camera angle, framing or furniture.'] : []),
       ].join('\n'),
     };
   }

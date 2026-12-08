@@ -30,7 +30,8 @@ export function stageList(item: ImageItem): StageView[] {
   const s = item.stages;
   if (s) {
     if (s.rawUrl) {
-      list.push({ key: 'raw', label: 'Nano Banana as returned', url: s.rawUrl, file: `${base}-2a-nano-banana-raw`, previous: 'original' });
+      list.push({ key: 'raw', label: s.padded ? 'Nano Banana as returned, wider frame' : 'Nano Banana as returned',
+        url: s.rawUrl, file: `${base}-2a-nano-banana-raw`, previous: 'original' });
     }
     list.push(
       { key: 'cutout', number: 1, label: 'Cutout', url: s.cutoutUrl, file: `${base}-1-cutout`, transparent: true },

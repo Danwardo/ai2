@@ -30,7 +30,8 @@ export function parseDataUrl(dataUrl: string): { data: string; mimeType: string 
  */
 export async function generateOriginal(client: GoogleGenAI, request: OriginalRequest) {
   const { engine, description, imageSize, aspectRatio, reference, furniture } = request;
-  const inputs = [furniture?.source, reference?.source].filter((x): x is string => typeof x === 'string');
+  const inputs = [furniture?.source, furniture?.refreshGround ? furniture.sceneImage : undefined, reference?.source]
+    .filter((x): x is string => typeof x === 'string');
   // A masked edit sends text and images interleaved, in the order the mask pattern needs.
   const masked = furniture?.mask ? maskedParts(description, furniture) : null;
   const { text, systemInstruction } = masked ? { text: '', systemInstruction: undefined } : originalBrief(description, reference, furniture);

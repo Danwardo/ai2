@@ -253,3 +253,20 @@ test('solidGround: fills under the lawn line and smooths a one-column notch', ()
   assert.equal(solid[5 * w + 120], 1);
   assert.equal(solid[4 * w + 60], 0);
 });
+
+test('whole-photo edit: padded frame for cut-off furniture, camera tilt, scene photo as image 2', async () => {
+  const padded = originalBrief('A walled garden.', undefined, { ...product, refreshGround: true, padded: true }).text;
+  assert.match(padded, /inside a flat grey border/);
+  assert.match(padded, /do not zoom, shift or re-frame it/);
+  assert.match(padded, /complete the furniture where the photograph cuts it off/);
+  assert.doesNotMatch(padded, /keep it cut off in exactly the same place/);
+  assert.match(padded, /Keep this camera's position, height and tilt/);
+  const client = fakeClient();
+  await generateOriginal(client, { engine: 'original', description: 'g', imageSize: '2K', aspectRatio: '3:2',
+    furniture: { ...product, refreshGround: true, sceneImage: scene } });
+  const parts = client.calls[0].contents.parts;
+  assert.equal(client.calls[0].model, 'gemini-3-pro-image');
+  assert.equal(parts[0].inlineData.data, 'AA==');
+  assert.equal(parts[1].inlineData.data, 'U0NFTkU=');
+  assert.match(parts[2].text, /Image 2 is another photograph of the same garden/);
+});

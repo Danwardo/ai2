@@ -248,6 +248,40 @@ function furnitureAt(analysis: PhotoAnalysis, w: number, h: number) {
   return furniture;
 }
 
+/** Border added around a photo whose furniture is cut off, as a share of its size on each side. */
+export const PAD = 0.15;
+
+/** True when the furniture touches the edge of the photo (it is cut off by the frame). */
+export function furnitureTouchesEdge(analysis: PhotoAnalysis) {
+  const { frame } = analysis;
+  const m = 2;
+  return frame.left <= m || frame.top <= m ||
+    frame.left + frame.canvas.width >= frame.width - m || frame.top + frame.canvas.height >= frame.height - m;
+}
+
+/** The photo in the middle of a frame PAD larger on every side, the border flat grey for the model to fill. */
+export function padPhoto(analysis: PhotoAnalysis, pad = PAD) {
+  const { image } = analysis;
+  const k = Math.min(1, SEND_SIZE / (Math.max(image.naturalWidth, image.naturalHeight) * (1 + 2 * pad)));
+  const w = Math.round(image.naturalWidth * k);
+  const h = Math.round(image.naturalHeight * k);
+  const out = canvasContext(Math.round(w * (1 + 2 * pad)), Math.round(h * (1 + 2 * pad)));
+  out.context.fillStyle = '#808080';
+  out.context.fillRect(0, 0, out.canvas.width, out.canvas.height);
+  out.context.drawImage(image, (out.canvas.width - w) / 2, (out.canvas.height - h) / 2, w, h);
+  return out.canvas.toDataURL('image/jpeg', 0.95);
+}
+
+/** Crops the border added by padPhoto off the model's result, at full resolution. */
+export async function cropPadded(url: string, pad = PAD) {
+  const image = await loadImage(url);
+  const w = image.naturalWidth / (1 + 2 * pad);
+  const h = image.naturalHeight / (1 + 2 * pad);
+  const out = canvasContext(Math.round(w), Math.round(h));
+  out.context.drawImage(image, (image.naturalWidth - w) / 2, (image.naturalHeight - h) / 2, w, h, 0, 0, out.canvas.width, out.canvas.height);
+  return out.canvas.toDataURL('image/jpeg', 0.95);
+}
+
 /** The real furniture (stage 1 cutout) on a lined-up background, at the background's size. For the relight pass. */
 export async function compositeFurniture(analysis: PhotoAnalysis, backgroundUrl: string) {
   const background = await loadImage(backgroundUrl);

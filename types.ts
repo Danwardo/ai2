@@ -11,12 +11,14 @@ export interface RejectedAttempt { url: string; score: number; scale: number; sh
 
 /** Everything needed to show and re-render the stages of one photo without another model call. */
 /**
- * How stage 2 treats the ground. The real ground's outline is what fixes the camera's height and tilt.
+ * How stage 2 treats the ground.
+ * whole:   Nano Banana edits the whole photo in one go (garden, ground and light together); the real
+ *          furniture goes back on top. Cut-off furniture is framed in a border first so the camera stays.
  * refresh: new garden beyond the real lawn, then the lawn refreshed inside its own outline.
  * keep:    new garden beyond the real lawn; the real lawn stays exactly.
  * rebuild: everything but the furniture is repainted (the model chooses the camera, which can drift).
  */
-export type GroundMode = 'refresh' | 'keep' | 'rebuild';
+export type GroundMode = 'whole' | 'refresh' | 'keep' | 'rebuild';
 
 export interface PhotoStages {
   /** Stage 2: what the real furniture is placed on. */
@@ -41,6 +43,8 @@ export interface PhotoStages {
   gardenUrl?: string;
   /** How well the lawn pass lined up; below ALIGN_THRESHOLD the real lawn from the garden pass is kept. */
   lawnScore?: number;
+  /** Stage 2 was sent framed in a grey border (furniture touched the photo's edge) and cropped back. */
+  padded?: boolean;
   /** Stage 2 was a masked edit: the furniture was locked by a mask, not only by the prompt. */
   masked?: boolean;
   /** The batch's scene photo was sent with this photo's request. */
@@ -109,8 +113,10 @@ export interface FurnitureInsertion {
   mask?: string;
   /** With `mask`: the white area is the furniture, and the model only changes how it is lit. */
   relight?: boolean;
-  /** With `mask`: the batch's scene photo, for the model to recreate that garden around this photo. */
+  /** The batch's scene photo, for the model to recreate that garden around this photo (masked or refreshGround). */
   sceneImage?: string;
+  /** With refreshGround: image 1 is the photo in the middle of a larger frame with a flat grey border to fill. */
+  padded?: boolean;
   /**
    * With `mask`: which part is painted. 'garden': beyond the real ground, which stays and fixes the camera.
    * 'lawn': the real ground only, refreshed inside its own outline. Unset: everything but the furniture.
