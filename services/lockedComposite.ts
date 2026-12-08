@@ -10,6 +10,7 @@
  */
 import { prepareOriginalFrame, configureRuntime } from './furnitureCompositor';
 import { buildKeep, correlation, ALIGNMENT_THRESHOLD, GROUND_LABELS, FURNITURE_LABELS } from './maskLogic';
+import { edgeStrength, findAlignment, type Level } from './registration';
 
 const WORK_SIZE = 1024;
 const SEND_SIZE = 3072;
@@ -206,4 +207,81 @@ export async function compositeLocked(analysis: PhotoAnalysis, generatedUrl: str
   }
 
   return { dataUrl: out.canvas.toDataURL('image/jpeg', 0.95), score, aligned: score >= ALIGNMENT_THRESHOLD };
+}
+
+/**
+ * Finds how Nano Banana zoomed or shifted its image relative to the photo (over the furniture), and
+ * returns its image redrawn so it lines up with the photo exactly, at output size. The photo's crop is
+ * kept: anything the model added beyond the original frame falls outside again.
+ */
+export async function alignModel(analysis: PhotoAnalysis, generatedUrl: string) {
+  const generated = await loadImage(generatedUrl);
+  const { image } = analysis;
+  const aspect = image.naturalHeight / image.naturalWidth;
+
+  const greyAt = (source: CanvasImageSource, sw: number, sh: number, width: number, cover: boolean) => {
+    const height = Math.max(1, Math.round(width * aspect));
+    const { context } = canvasContext(width, height);
+    if (cover) {
+      const k = Math.max(width / sw, height / sh);
+      context.drawImage(source, (width - sw * k) / 2, (height - sh * k) / 2, sw * k, sh * k);
+    } else {
+      context.drawImage(source, 0, 0, width, height);
+    }
+    const data = context.getImageData(0, 0, width, height).data;
+    const grey = new Float32Array(width * height);
+    for (let i = 0; i < grey.length; i++) grey[i] = 0.3 * data[i * 4] + 0.59 * data[i * 4 + 1] + 0.11 * data[i * 4 + 2];
+    return { grey, height };
+  };
+
+  const levels: Level[] = [64, 128, 256].map(width => {
+    const photo = greyAt(image, image.naturalWidth, image.naturalHeight, width, false);
+    const model = greyAt(generated, generated.naturalWidth, generated.naturalHeight, width, true);
+    const height = photo.height;
+    // Furniture mask at this size, widened by two pixels so its outline is compared too.
+    const mask = canvasContext(width, height);
+    mask.context.drawImage(maskCanvas(analysis.width, analysis.height, analysis.keep), 0, 0, width, height);
+    const alpha = mask.context.getImageData(0, 0, width, height).data;
+    const inside = new Uint8Array(width * height);
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      if (alpha[(y * width + x) * 4 + 3] < 100) continue;
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+        const xx = x + dx, yy = y + dy;
+        if (xx >= 0 && yy >= 0 && xx < width && yy < height) inside[yy * width + xx] = 1;
+      }
+    }
+    const points: number[] = [];
+    for (let i = 0; i < inside.length; i++) if (inside[i]) points.push(i);
+    return {
+      width, height,
+      photo: edgeStrength(photo.grey, width, height),
+      model: edgeStrength(model.grey, width, height),
+      points: Int32Array.from(points),
+    };
+  });
+  const alignment = findAlignment(levels);
+
+  // Redraw the model's image through the inverse of the measured zoom and shift, at output size.
+  const originalLong = Math.max(image.naturalWidth, image.naturalHeight);
+  const target = Math.min(4096, Math.max(originalLong, generated.naturalWidth, generated.naturalHeight));
+  const width = Math.round(image.naturalWidth * target / originalLong);
+  const height = Math.round(image.naturalHeight * target / originalLong);
+  const frame = canvasContext(width, height);
+  const k = Math.max(width / generated.naturalWidth, height / generated.naturalHeight);
+  frame.context.drawImage(generated, (width - generated.naturalWidth * k) / 2, (height - generated.naturalHeight * k) / 2,
+    generated.naturalWidth * k, generated.naturalHeight * k);
+  const identity = Math.abs(alignment.scale - 1) < 0.004 && Math.abs(alignment.shiftX) < 0.002 && Math.abs(alignment.shiftY) < 0.002;
+  if (identity) return { url: frame.canvas.toDataURL('image/jpeg', 0.95), alignment, adjusted: false };
+
+  const out = canvasContext(width, height);
+  // Underlay for any strip the shift leaves uncovered at the edges.
+  out.context.filter = 'blur(12px)';
+  out.context.drawImage(frame.canvas, 0, 0);
+  out.context.filter = 'none';
+  const cx = width / 2, cy = height / 2;
+  const tx = alignment.shiftX * width, ty = alignment.shiftY * width;
+  out.context.drawImage(frame.canvas,
+    (-cx - tx) / alignment.scale + cx, (-cy - ty) / alignment.scale + cy,
+    width / alignment.scale, height / alignment.scale);
+  return { url: out.canvas.toDataURL('image/jpeg', 0.95), alignment, adjusted: true };
 }

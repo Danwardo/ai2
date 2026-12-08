@@ -19,6 +19,7 @@ export interface StageImages {
   finalUrl: string;
   /** Exposure, cast and saturation after stage 4, used when this photo is the batch reference. */
   stats: GradeStats;
+  cutoutBox: { left: number; top: number; width: number; height: number };
 }
 
 function canvasContext(width: number, height: number) {
@@ -160,5 +161,9 @@ export async function renderStages(
     finalUrl = edgesStage.canvas.toDataURL('image/jpeg', 0.95);
   }
 
-  return { cutoutUrl, colourUrl, edgesUrl, finalUrl, stats };
+  const cutoutBox = {
+    left: frame.left / frame.width, top: frame.top / frame.height,
+    width: frame.canvas.width / frame.width, height: frame.canvas.height / frame.height,
+  };
+  return { cutoutUrl, colourUrl, edgesUrl, finalUrl, stats, cutoutBox };
 }

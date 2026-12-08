@@ -22,6 +22,32 @@ interface StageViewerProps {
   onDropFiles: (files: File[]) => void;
   /** Extra content under the photo, e.g. engine comparisons. */
   footer?: React.ReactNode;
+  /** This photo is the batch colour reference (its stage 5 equals stage 4). */
+  isReference?: boolean;
+}
+
+/** Amplified difference between two images, so small changes between stages are visible. */
+async function differenceImage(currentUrl: string, previousUrl: string) {
+  const load = async (url: string) => { const image = new Image(); image.src = url; await image.decode(); return image; };
+  const [current, previous] = await Promise.all([load(currentUrl), load(previousUrl)]);
+  const width = Math.min(1600, current.naturalWidth);
+  const height = Math.round(width * current.naturalHeight / current.naturalWidth);
+  const draw = (image: HTMLImageElement) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = width; canvas.height = height;
+    const context = canvas.getContext('2d', { willReadFrequently: true })!;
+    const k = Math.max(width / image.naturalWidth, height / image.naturalHeight);
+    context.drawImage(image, (width - image.naturalWidth * k) / 2, (height - image.naturalHeight * k) / 2, image.naturalWidth * k, image.naturalHeight * k);
+    return { canvas, context, data: context.getImageData(0, 0, width, height) };
+  };
+  const a = draw(current), b = draw(previous);
+  const out = a.context.createImageData(width, height);
+  for (let i = 0; i < out.data.length; i += 4) {
+    for (let c = 0; c < 3; c++) out.data[i + c] = Math.min(255, Math.abs(a.data.data[i + c] - b.data.data[i + c]) * 5);
+    out.data[i + 3] = 255;
+  }
+  a.context.putImageData(out, 0, 0);
+  return a.canvas.toDataURL('image/jpeg', 0.9);
 }
 
 const extensionOf = (url: string) =>
@@ -33,9 +59,11 @@ const extensionOf = (url: string) =>
  */
 const StageViewer: React.FC<StageViewerProps> = ({
   item, stage, onStage, stale, progress, busy, primaryLabel, onPrimary, primaryDisabled,
-  onRegenerateBackground, onDownload, downloadLabel, canDownload, onAdd, onDropFiles, footer,
+  onRegenerateBackground, onDownload, downloadLabel, canDownload, onAdd, onDropFiles, footer, isReference,
 }) => {
   const [compare, setCompare] = useState(false);
+  const [showChanges, setShowChanges] = useState(false);
+  const [changesUrl, setChangesUrl] = useState<string | null>(null);
   const [split, setSplit] = useState(50);
   const [elapsed, setElapsed] = useState(0);
 
@@ -46,6 +74,17 @@ const StageViewer: React.FC<StageViewerProps> = ({
     const timer = setInterval(() => setElapsed((Date.now() - started) / 1000), 200);
     return () => clearInterval(timer);
   }, [item?.id, item?.status]);
+
+  const views = item ? stageList(item) : [];
+  const shown = views.find(view => view.key === stage) ?? views[views.length - 1];
+  const previousView = shown?.previous ? views.find(view => view.key === shown.previous) : undefined;
+  useEffect(() => {
+    setChangesUrl(null);
+    if (!showChanges || !shown || !previousView || item?.status === 'processing') return;
+    let cancelled = false;
+    differenceImage(shown.url, previousView.url).then(url => { if (!cancelled) setChangesUrl(url); }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [showChanges, shown?.url, previousView?.url, item?.status]);
 
   if (!item) {
     return (
@@ -66,11 +105,12 @@ const StageViewer: React.FC<StageViewerProps> = ({
     );
   }
 
-  const list = stageList(item);
-  const current = list.find(view => view.key === stage) ?? list[list.length - 1];
+  const list = views;
+  const current = shown;
   const original = list[0];
   const processing = item.status === 'processing';
-  const comparing = compare && current.key !== 'original' && !processing;
+  const changing = showChanges && !!previousView && !processing;
+  const comparing = compare && current.key !== 'original' && !processing && !changing;
 
   return (
     <main className="flex min-h-0 flex-col bg-neutral-800">
@@ -82,13 +122,13 @@ const StageViewer: React.FC<StageViewerProps> = ({
               return (
                 <li key={view.key} className="shrink-0">
                   <button type="button" onClick={() => onStage(view.key)} aria-current={selected ? 'step' : undefined}
-                    className={`block w-32 rounded text-left ${selected ? 'ring-2 ring-teak-500' : 'ring-1 ring-neutral-700 hover:ring-neutral-500'}`}>
+                    className={`block w-32 rounded text-left ${selected ? 'ring-2 ring-teak-500' : view.rejected ? 'ring-1 ring-red-400/60 hover:ring-red-300' : 'ring-1 ring-neutral-700 hover:ring-neutral-500'}`}>
                     <span className="block aspect-[3/2] overflow-hidden rounded-t" style={view.transparent ? checkerboard : undefined}>
                       <img src={view.url} alt="" className="h-full w-full object-contain" />
                     </span>
                     <span className="flex items-baseline gap-1.5 px-2 py-1 text-[11px]">
                       {view.number !== undefined && <span className={`tabular font-semibold ${selected ? 'text-teak-400' : 'text-neutral-500'}`}>{view.number}</span>}
-                      <span className={`truncate ${selected ? 'text-neutral-100' : 'text-neutral-400'}`}>{view.label}</span>
+                      <span className={`truncate ${view.rejected ? 'text-red-300' : selected ? 'text-neutral-100' : 'text-neutral-400'}`} title={view.label}>{view.label}</span>
                     </span>
                   </button>
                 </li>
@@ -110,6 +150,10 @@ const StageViewer: React.FC<StageViewerProps> = ({
               <span className="absolute left-2 top-2 rounded-sm bg-neutral-950/80 px-1.5 py-0.5 text-[11px]">Original</span>
               <span className="absolute right-2 top-2 rounded-sm bg-neutral-950/80 px-1.5 py-0.5 text-[11px]">{current.label}</span>
             </div>
+          ) : changing ? (
+            changesUrl
+              ? <img src={changesUrl} alt={`What changed from ${previousView?.label} to ${current.label}`} className="block max-h-[calc(100vh-17rem)] w-auto max-w-full object-contain" />
+              : <p className="text-sm text-neutral-400">Working out what changed…</p>
           ) : (
             <img src={processing ? item.previewUrl : current.url} alt={`${current.label} of ${item.file.name}`}
               className={`block max-h-[calc(100vh-17rem)] w-auto max-w-full object-contain ${processing ? 'opacity-40' : ''}`} />
@@ -153,7 +197,18 @@ const StageViewer: React.FC<StageViewerProps> = ({
               <input type="range" min={0} max={100} value={split} onChange={event => setSplit(Number(event.target.value))}
                 aria-label="Comparison divider" className="w-48 accent-teak-500" />
             )}
+            <label className="flex items-center gap-2 text-sm text-neutral-300">
+              <input type="checkbox" checked={showChanges} onChange={event => setShowChanges(event.target.checked)}
+                disabled={!previousView} className="accent-teak-500" />
+              Show what changed{previousView ? ` from ${previousView.label.toLowerCase()}` : ''}
+            </label>
           </div>
+        )}
+        {current.key === 'final' && isReference && (
+          <p className="text-xs text-neutral-400">This photo is the colour reference, so stage 5 is the same as stage 4. The other photos are matched to it.</p>
+        )}
+        {changing && (
+          <p className="text-xs text-neutral-400">Bright areas changed between the two stages; black is unchanged. Differences are amplified five times.</p>
         )}
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="primary" disabled={primaryDisabled} onClick={onPrimary}>{primaryLabel}</Button>

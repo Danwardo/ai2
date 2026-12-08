@@ -29,19 +29,20 @@ export function originalBrief(description: string, reference?: {
   const setting = (reference ? reference.instructions : description)?.trim() || '';
 
   if (product?.refreshGround) {
-    // The model's job: a better version of the same ground, guided by the real one, new surroundings, and
-    // the light they cast on the furniture. The app checks the furniture still lines up with the photo.
+    // The app puts the real furniture back afterwards and only borrows the light the model gives it, so
+    // the model may relight the furniture freely. It must keep the frame, or the result cannot be lined up.
     return {
       systemInstruction: undefined,
       text: [
         'Edit this real photograph.',
-        'Keep the furniture exactly where it is, at the same size and angle, with every detail unchanged.',
+        'Keep the framing exactly: the same zoom, crop and camera angle. Where furniture is cut off by the edge of the photo, keep it cut off in exactly the same place. Do not zoom out or show more of it.',
+        'Keep the furniture in exactly the same place, at the same size and angle, with its shape, slats, joints and grain.',
+        'Relight the furniture for the new setting, as it would look photographed there: the colour of the light, soft shade where plants block the sun, its highlights, and a faint green bounce from the lawn.',
         'Recreate the ground the furniture stands on as a well-kept version of the same kind of surface (for a lawn: healthy, evenly mown grass), in the same place and perspective, with the furniture\'s shadows in the same places and directions.',
         `Replace everything behind the furniture with this setting: ${setting}`,
         'Build the new surroundings for this camera\'s position, height and angle, with matching perspective and horizon.',
-        'Let the new surroundings light the furniture as they would in reality: soft shade where plants or trees block the light, a faint green bounce from the lawn, and grounded contact shadows under every foot. Change only light and shade on the furniture, never its shape, slats, joints or grain.',
-        'Keep the photograph\'s light direction, softness and colour, its focus and background blur, its grain and contrast, so the result looks like one untouched frame from the same camera.',
-        'Keep the framing exactly. Add no furniture, people or props.',
+        'Keep the direction of the light as in the photograph, and its focus, background blur, grain and contrast, so the result looks like one untouched frame from the same camera.',
+        'Add no furniture, people or props.',
       ].join('\n'),
     };
   }
@@ -53,7 +54,7 @@ export function originalBrief(description: string, reference?: {
       text: [
         'This is a real photograph. The flat grey area has been cut out of it.',
         `Fill only the grey area with this setting: ${setting}`,
-        'Everything that is not grey is real and stays exactly as it is, with the same framing, camera position and angle. Do not move, resize, redraw or re-frame anything.',
+        'Everything that is not grey is real and stays exactly as it is, with the same framing, camera position and angle. Do not move, resize, redraw or re-frame anything. Where furniture is cut off by the edge of the photo, keep it cut off in exactly the same place.',
         'Build the new surroundings for this camera\'s own position, height and angle: continue the ground plane of the photograph into the distance with matching perspective and horizon. Where the grey reaches the furniture, make the ground beneath it with soft contact shadows under every foot.',
         'Match the photograph\'s light direction, softness and colour, its focus and background blur, its grain and contrast, so the filled area belongs to the same untouched frame.',
         'Fill every grey pixel. Add no furniture, people or props.',

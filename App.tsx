@@ -11,10 +11,10 @@ import {
   generateSeoKeywords 
 } from './services/geminiService';
 import { encodeCatalogueImage, imageFileExtension, generateSeoFilename, resizeImageToMax, urlToBase64 } from './services/imageProcessor';
-import { PhotoStages, ImageItem, ReferenceScene, InsertionSettings } from './types';
+import { PhotoStages, RejectedAttempt, ImageItem, ReferenceScene, InsertionSettings } from './types';
 import { composeFurniture, getFurnitureCutout } from './services/furnitureCompositor';
-import { analysePhoto, makeFillSource, compositeLocked, alignmentScore } from './services/lockedComposite';
-import { ALIGNMENT_THRESHOLD } from './services/maskLogic';
+import { analysePhoto, makeFillSource, compositeLocked, alignModel } from './services/lockedComposite';
+import { ALIGN_THRESHOLD } from './services/registration';
 import { renderStages } from './services/stagedComposite';
 import { DEFAULT_STAGE_SETTINGS, type StageSettings } from './services/colourLogic';
 import PhotoRail from './components/studio/PhotoRail';
@@ -54,6 +54,13 @@ function gardenSpot(index: number) {
   const spot = GARDEN_SPOTS[(index - 1) % GARDEN_SPOTS.length];
   const repeat = Math.floor((index - 1) / GARDEN_SPOTS.length);
   return repeat === 0 ? spot : `${spot} Use another position in that area for photo ${index + 1}, with a different foreground and sightline.`;
+}
+
+/** A photo whose Nano Banana results could not be lined up; keeps them so they can be inspected. */
+class RejectedAttemptsError extends Error {
+  constructor(message: string, readonly attempts: RejectedAttempt[]) {
+    super(message);
+  }
 }
 
 const App: React.FC = () => {
@@ -226,7 +233,7 @@ const App: React.FC = () => {
   };
 
   const renderPhotoStages = async (item: ImageItem,
-    base: Pick<PhotoStages, 'backgroundUrl' | 'modelUrl' | 'setting' | 'keepGround' | 'score'>, stageSettings: StageSettings,
+    base: Pick<PhotoStages, 'backgroundUrl' | 'modelUrl' | 'setting' | 'keepGround' | 'score' | 'alignment' | 'rawUrl'>, stageSettings: StageSettings,
   ): Promise<PhotoStages> => {
     const analysis = await analysePhoto(item.file, item.previewUrl, base.keepGround);
     const rendered = await renderStages(analysis, base.backgroundUrl, base.modelUrl, stageSettings, gradeFor(item.id));
@@ -235,7 +242,7 @@ const App: React.FC = () => {
 
   const lockedPhoto = async (item: ImageItem, setting: string, onModel: (model: string) => void,
     stageSettings: StageSettings = stageDefaults, keepGround = keepRealGround,
-  ): Promise<{ resultUrl: string; stages?: PhotoStages }> => {
+  ): Promise<{ resultUrl: string; stages?: PhotoStages; rejected: RejectedAttempt[] }> => {
     // Stage 1 (the cutout) runs in the browser while Nano Banana works on stage 2.
     const analysisPending = analysePhoto(item.file, item.previewUrl, keepGround);
     analysisPending.catch(() => undefined);
@@ -243,7 +250,7 @@ const App: React.FC = () => {
     const request = keepGround
       ? { source, aspectRatio: item.aspectRatio, fill: true }
       : { source, aspectRatio: item.aspectRatio, refreshGround: true };
-    let score = 0;
+    const rejected: RejectedAttempt[] = [];
     for (let attempt = 0; attempt < 2; attempt++) {
       const generated = await generateEmptyScene(setting, settings.performanceSpeed, undefined, request, engine, onModel);
       let analysis;
@@ -252,25 +259,33 @@ const App: React.FC = () => {
       } catch (error) {
         // Without a cutout there are no stages; the model's own result is still usable.
         console.error('Furniture cutout failed; using the model result as is.', error);
-        return { resultUrl: generated };
+        return { resultUrl: generated, rejected };
       }
-      const background = keepGround ? await compositeLocked(analysis, generated, true, false) : null;
-      score = background ? background.score : await alignmentScore(analysis, generated);
-      if (score < ALIGNMENT_THRESHOLD) {
-        console.warn(`Background for ${item.file.name} did not line up (match ${score.toFixed(2)}); retrying.`);
+      // Nano Banana sometimes zooms out or shifts the frame, most often when furniture touches the edge.
+      // Measure that over the furniture and undo it, keeping the photo's own crop.
+      const aligned = await alignModel(analysis, generated);
+      const { scale, shiftX, shiftY, score } = aligned.alignment;
+      if (score < ALIGN_THRESHOLD) {
+        rejected.push({ url: generated, score, scale, shiftX, shiftY });
+        console.warn(`Background for ${item.file.name} could not be lined up (match ${score.toFixed(2)}); retrying.`);
         continue;
       }
+      const background = keepGround ? await compositeLocked(analysis, aligned.url, true, false) : null;
       // The first finished photo becomes the batch colour reference unless one is chosen.
       if (!gradeRefRef.current || !imagesRef.current.some(img => img.id === gradeRefRef.current)) {
         gradeRefRef.current = item.id;
         setGradeRefId(item.id);
       }
       const stages = await renderPhotoStages(item, {
-        backgroundUrl: background ? background.dataUrl : generated, modelUrl: generated, setting, keepGround, score,
+        backgroundUrl: background ? background.dataUrl : aligned.url, modelUrl: aligned.url, setting, keepGround, score,
+        alignment: { scale, shiftX, shiftY }, rawUrl: aligned.adjusted ? generated : undefined,
       }, stageSettings);
-      return { resultUrl: stages.finalUrl, stages };
+      return { resultUrl: stages.finalUrl, stages, rejected };
     }
-    throw new Error(`Nano Banana moved the photo instead of only changing the background (match ${score.toFixed(2)}). Please try this photo again.`);
+    const best = Math.max(...rejected.map(r => r.score));
+    throw new RejectedAttemptsError(
+      `Nano Banana changed the angle or layout instead of only the background, twice (best match ${best.toFixed(2)}, needs ${ALIGN_THRESHOLD}). The rejected attempts are shown above the photo. Try this photo again.`,
+      rejected);
   };
 
   /** Re-renders stages 3 to 5 for one photo from what is already generated. No API call. */
@@ -279,9 +294,9 @@ const App: React.FC = () => {
     if (!item?.stages) return;
     const version = (restageVersions.current.get(id) ?? 0) + 1;
     restageVersions.current.set(id, version);
-    const { backgroundUrl, modelUrl, setting, keepGround, score } = item.stages;
+    const { backgroundUrl, modelUrl, setting, keepGround, score, alignment, rawUrl } = item.stages;
     try {
-      const stages = await renderPhotoStages(item, { backgroundUrl, modelUrl, setting, keepGround, score },
+      const stages = await renderPhotoStages(item, { backgroundUrl, modelUrl, setting, keepGround, score, alignment, rawUrl },
         stageSettings ?? item.stages.settings);
       if (restageVersions.current.get(id) !== version) return;
       setImages(prev => prev.map(img => img.id === id && img.stages ? { ...img, stages, resultUrl: stages.finalUrl } : img));
@@ -350,13 +365,16 @@ const App: React.FC = () => {
       let model = '';
       const out = await lockedPhoto(item, item.stages.setting, value => { model = value; }, item.stages.settings, item.stages.keepGround);
       setImages(prev => prev.map(img => img.id === id ? {
-        ...img, status: 'completed', model, resultUrl: out.resultUrl, stages: out.stages, seoKeywords: '',
+        ...img, status: 'completed', model, resultUrl: out.resultUrl, stages: out.stages, rejected: out.rejected, seoKeywords: '',
         processingTimeMs: performance.now() - started,
       } : img));
       if (id === gradeRefRef.current) {
         for (const other of imagesRef.current) if (other.id !== id && other.stages) await restage(other.id);
       }
     } catch (error) {
+      if (error instanceof RejectedAttemptsError) {
+        setImages(prev => prev.map(img => img.id === id ? { ...img, rejected: error.attempts } : img));
+      }
       setActionError(error instanceof Error ? error.message : 'The background could not be regenerated.');
     } finally {
       running.current = false;
@@ -382,13 +400,13 @@ const App: React.FC = () => {
         instructions: description,
       } : undefined;
       let model = '';
-      const { resultUrl: result, stages } = canLock && !reference
+      const { resultUrl: result, stages, rejected } = canLock && !reference
         ? await lockedPhoto(item, description, value => { model = value; })
         : { resultUrl: await generateEmptyScene(description, settings.performanceSpeed, reference,
           { source: await prepareSource(item), orientation: orientation.trim(), aspectRatio: item.aspectRatio },
-          engine, value => { model = value; }), stages: undefined };
+          engine, value => { model = value; }), stages: undefined, rejected: undefined };
       // Show the first photo straight away, then describe its location for the rest of the batch.
-      setImages(prev => prev.map(img => img.id === item.id ? { ...img, status: 'completed', model, resultUrl: result, stages } : img));
+      setImages(prev => prev.map(img => img.id === item.id ? { ...img, status: 'completed', model, resultUrl: result, stages, rejected } : img));
       firstDone = true;
       // Share the place as words, not as a picture: an image reference gets pasted behind every photo
       // unchanged, while a description lets each photo get a background built for its own camera.
@@ -410,7 +428,9 @@ const App: React.FC = () => {
     } catch (error) {
       const message = error instanceof Error ? error.message : 'The scene could not be created.';
       if (firstDone) throw new Error('The first photo is done, but the shared scene could not be prepared from it. Please try again. ' + message);
-      setImages(prev => prev.map(img => img.id === item.id ? { ...img, status: 'error', error: message } : img));
+      setImages(prev => prev.map(img => img.id === item.id ? {
+        ...img, status: 'error', error: message, rejected: error instanceof RejectedAttemptsError ? error.attempts : undefined,
+      } : img));
       throw error;
     }
   };
@@ -475,12 +495,13 @@ const App: React.FC = () => {
           let background = sceneSource;
           let resultUrl: string;
           let stages: PhotoStages | undefined;
+          let rejected: RejectedAttempt[] | undefined;
           let model = '';
           if (insertionMode === 'nano' && canLock && !inspired && (!scene || scene.sceneText)) {
             const setting = scene?.sceneText
               ? scene.sceneText + (prompt.trim() && prompt.trim() !== scene.description ? '\nAlso: ' + prompt.trim() : '')
               : prompt.trim();
-            ({ resultUrl, stages } = await lockedPhoto(item, setting, value => { model = value; },
+            ({ resultUrl, stages, rejected } = await lockedPhoto(item, setting, value => { model = value; },
               item.stages?.settings ?? stageDefaults));
           } else if (insertionMode === 'nano') {
             const [reference, source] = await Promise.all([
@@ -526,14 +547,14 @@ const App: React.FC = () => {
           // Keep the model's full-resolution output untouched; only the web copy is compressed on download.
           if (insertionMode === 'cutout') resultUrl = await encodeCatalogueImage(resultUrl);
           setImages(prev => prev.map(img => img.id === item.id ? {
-            ...img, status: 'completed', model, resultUrl, stages, seoKeywords: '', backgroundUrl: background,
+            ...img, status: 'completed', model, resultUrl, stages, rejected, seoKeywords: '', backgroundUrl: background,
             compositionKey: key, processingTimeMs: performance.now() - started,
           } : img));
           nameInBackground(item.id, resultUrl, index);
         } catch (error) {
           const message = error instanceof Error ? error.message : 'Furniture placement failed.';
           setImages(prev => prev.map(img => img.id === item.id
-            ? { ...img, status: 'error', error: message }
+            ? { ...img, status: 'error', error: message, rejected: error instanceof RejectedAttemptsError ? error.attempts : img.rejected }
             : img));
         }
       };
@@ -662,7 +683,7 @@ const App: React.FC = () => {
           if (view.url.startsWith('data:')) add(`${dir}/${view.file.slice(baseName(item).length + 1)}.${dataUrlExtension(view.url)}`, dataUrlBytes(view.url));
         }
         if (item.stages && item.stages.modelUrl !== item.stages.backgroundUrl && item.stages.modelUrl.startsWith('data:')) {
-          add(`${dir}/2b-model-raw.${dataUrlExtension(item.stages.modelUrl)}`, dataUrlBytes(item.stages.modelUrl));
+          add(`${dir}/2b-nano-banana-lined-up.${dataUrlExtension(item.stages.modelUrl)}`, dataUrlBytes(item.stages.modelUrl));
         }
         photos.push({
           folder: dir,
@@ -673,6 +694,16 @@ const App: React.FC = () => {
           model: item.model,
           seconds: item.processingTimeMs ? Math.round(item.processingTimeMs / 100) / 10 : undefined,
           lineUpMatch: item.stages ? Math.round(item.stages.score * 1000) / 1000 : undefined,
+          lineUpCorrection: item.stages?.alignment && {
+            zoom: Math.round(item.stages.alignment.scale * 1000) / 1000,
+            shiftRight: Math.round(item.stages.alignment.shiftX * 1000) / 1000,
+            shiftDown: Math.round(item.stages.alignment.shiftY * 1000) / 1000,
+          },
+          cutoutBox: item.stages?.cutoutBox,
+          rejectedAttempts: item.rejected?.map(r => ({
+            match: Math.round(r.score * 1000) / 1000, zoom: Math.round(r.scale * 1000) / 1000,
+            shiftRight: Math.round(r.shiftX * 1000) / 1000, shiftDown: Math.round(r.shiftY * 1000) / 1000,
+          })),
           stageSettings: item.stages?.settings,
           keepRealGround: item.stages?.keepGround,
           colourReference: item.id === gradeRefId,
@@ -700,7 +731,9 @@ const App: React.FC = () => {
         '  0-original          the photo as uploaded',
         '  1-cutout            the real furniture, exactly as photographed',
         '  2-background        what the furniture is placed on (Nano Banana: garden, ground, shadows)',
-        '  2b-model-raw        Nano Banana\'s own image, when it differs from 2 (keep-real-ground mode)',
+        '  2a-nano-banana-raw  Nano Banana\'s image as returned, when it zoomed or shifted and had to be lined up',
+        '  2b-nano-banana-lined-up  Nano Banana\'s image lined up, when it differs from 2 (keep-real-ground mode)',
+        '  x-rejected-attempt  results that could not be lined up (changed angle or layout), with their match in manifest.json',
         '  3-colour-cast       real furniture on the background, with the scene\'s light and colour',
         '  4-edges-shadows     edge fringe removed, outline softened, extra contact shadows',
         '  5-final             matched to the batch colour reference (the image that gets exported)',
@@ -795,6 +828,7 @@ const App: React.FC = () => {
           canDownload={canDownload}
           onAdd={() => fileInputRef.current?.click()}
           onDropFiles={files => void addFiles(files)}
+          isReference={!!activeImage && gradeRefId === activeImage.id}
           footer={activeImage?.resultUrl && !activeStale && insertionMode === 'nano' && (
             <>
               {(['original', 'current', 'hybrid'] as const).map(other => {

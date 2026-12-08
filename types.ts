@@ -7,6 +7,8 @@ export type SupportedAspectRatio = "1:1" | "3:2" | "2:3" | "3:4" | "4:3" | "4:5"
 export type Engine = 'original' | 'hybrid' | 'current';
 export type PhotoResult = Pick<ImageItem, 'status' | 'resultUrl' | 'seoKeywords' | 'processingTimeMs' | 'compositionKey' | 'backgroundUrl' | 'error' | 'model' | 'stages'>;
 
+export interface RejectedAttempt { url: string; score: number; scale: number; shiftX: number; shiftY: number }
+
 /** Everything needed to show and re-render the stages of one photo without another model call. */
 export interface PhotoStages {
   /** Stage 2: what the real furniture is placed on. */
@@ -16,8 +18,14 @@ export interface PhotoStages {
   /** The setting text sent to the model, reused by "Regenerate background". */
   setting: string;
   keepGround: boolean;
-  /** How well the model's result lined up with the photo (0-1). */
+  /** How well the model's result lined up with the photo after correcting zoom and shift (0-1). */
   score: number;
+  /** The zoom and shift the model's image was corrected by (scale 1 and shifts 0 when it kept the frame). */
+  alignment?: { scale: number; shiftX: number; shiftY: number };
+  /** Nano Banana's image as returned, when it had to be lined up. */
+  rawUrl?: string;
+  /** Where the cutout sits in the photo, as fractions of its width and height. */
+  cutoutBox?: { left: number; top: number; width: number; height: number };
   settings: StageSettings;
   cutoutUrl: string;
   colourUrl: string;
@@ -42,6 +50,8 @@ export interface ImageItem {
   longEdge?: number;
   /** The stages behind resultUrl, when it was made by the staged pipeline. */
   stages?: PhotoStages;
+  /** Nano Banana results that could not be lined up with the photo (changed angle or layout). */
+  rejected?: RejectedAttempt[];
   compositionKey?: string;
   backgroundUrl?: string;
 }

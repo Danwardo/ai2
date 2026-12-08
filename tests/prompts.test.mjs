@@ -160,5 +160,7 @@ test('refresh request: model recreates the ground from the real one and replaces
   assert.match(text, /shadows in the same places/);
   assert.match(text, /Replace everything behind the furniture with this setting: A walled garden\./);
   assert.match(text, /Keep the framing exactly/);
-  assert.match(text, /Change only light and shade on the furniture/);
+  assert.match(text, /keep it cut off in exactly the same place/);
+  assert.match(text, /Relight the furniture for the new setting/);
+  assert.match(text, /Keep the direction of the light/);
 });

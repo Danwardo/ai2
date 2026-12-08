@@ -1,6 +1,6 @@
 import type { ImageItem } from '../../types';
 
-export type StageKey = 'original' | 'cutout' | 'background' | 'colour' | 'edges' | 'final' | 'result';
+export type StageKey = string;
 
 export interface StageView {
   key: StageKey;
@@ -11,25 +11,35 @@ export interface StageView {
   /** File name without extension, for downloads and the test pack. */
   file: string;
   transparent?: boolean;
+  /** The stage this one is compared with by "Show what changed". */
+  previous?: StageKey;
+  rejected?: boolean;
 }
 
 export const baseName = (item: ImageItem) => item.file.name.replace(/\.[^.]+$/, '');
 
-/** The images to show for one photo, in pipeline order. */
+/** The images to show for one photo, in pipeline order, with any rejected attempts after the original. */
 export function stageList(item: ImageItem): StageView[] {
   const base = baseName(item);
   const list: StageView[] = [{ key: 'original', label: 'Original', url: item.previewUrl, file: `${base}-0-original` }];
+  (item.rejected ?? []).forEach((attempt, index) => list.push({
+    key: `rejected-${index}`, label: `Rejected ${index + 1}, match ${attempt.score.toFixed(2)}`, url: attempt.url,
+    file: `${base}-x-rejected-attempt-${index + 1}`, previous: 'original', rejected: true,
+  }));
   const s = item.stages;
   if (s) {
+    if (s.rawUrl) {
+      list.push({ key: 'raw', label: 'Nano Banana as returned', url: s.rawUrl, file: `${base}-2a-nano-banana-raw`, previous: 'original' });
+    }
     list.push(
       { key: 'cutout', number: 1, label: 'Cutout', url: s.cutoutUrl, file: `${base}-1-cutout`, transparent: true },
-      { key: 'background', number: 2, label: 'Background', url: s.backgroundUrl, file: `${base}-2-background` },
-      { key: 'colour', number: 3, label: 'Colour cast', url: s.colourUrl, file: `${base}-3-colour-cast` },
-      { key: 'edges', number: 4, label: 'Edges and shadows', url: s.edgesUrl, file: `${base}-4-edges-shadows` },
-      { key: 'final', number: 5, label: 'Batch colour', url: s.finalUrl, file: `${base}-5-final` },
+      { key: 'background', number: 2, label: 'Background', url: s.backgroundUrl, file: `${base}-2-background`, previous: 'original' },
+      { key: 'colour', number: 3, label: 'Colour cast', url: s.colourUrl, file: `${base}-3-colour-cast`, previous: 'background' },
+      { key: 'edges', number: 4, label: 'Edges and shadows', url: s.edgesUrl, file: `${base}-4-edges-shadows`, previous: 'colour' },
+      { key: 'final', number: 5, label: 'Batch colour', url: s.finalUrl, file: `${base}-5-final`, previous: 'edges' },
     );
   } else if (item.resultUrl) {
-    list.push({ key: 'result', label: 'Result', url: item.resultUrl, file: `${base}-result` });
+    list.push({ key: 'result', label: 'Result', url: item.resultUrl, file: `${base}-result`, previous: 'original' });
   }
   return list;
 }
