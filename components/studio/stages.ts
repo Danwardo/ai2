@@ -34,8 +34,13 @@ export function stageList(item: ImageItem): StageView[] {
     }
     list.push(
       { key: 'cutout', number: 1, label: 'Cutout', url: s.cutoutUrl, file: `${base}-1-cutout`, transparent: true },
-      { key: 'background', number: 2, label: 'Background', url: s.backgroundUrl, file: `${base}-2-background`, previous: 'original' },
     );
+    if (s.gardenUrl) {
+      list.push({ key: 'garden', label: 'Garden pass', url: s.gardenUrl, file: `${base}-2b-garden-pass`, previous: 'original' });
+    }
+    const realLawn = s.groundMode === 'refresh' && !s.gardenUrl;
+    list.push({ key: 'background', number: 2, label: realLawn ? 'Background, real lawn kept' : 'Background', url: s.backgroundUrl,
+      file: `${base}-2-background`, previous: s.gardenUrl ? 'garden' : 'original' });
     if (s.relightUrl) {
       const used = (s.relightScore ?? 0) >= ALIGN_THRESHOLD;
       list.push({ key: 'relight', label: used ? 'Relight pass' : `Relight pass (not used, match ${(s.relightScore ?? 0).toFixed(2)})`,

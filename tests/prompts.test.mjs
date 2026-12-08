@@ -211,3 +211,45 @@ test('growMask: grows and shrinks a block by a radius', () => {
   assert.equal(shrunk[4 * w + 4], 1);
   assert.deepEqual(growMask(m, w, h, 0), m);
 });
+
+import { groundReach } from '../services/maskLogic.ts';
+
+test('garden pass: paints only beyond the real lawn and states where the lawn ends', () => {
+  const parts = maskedParts('walled garden', { ...product, mask: maskPng, region: 'garden', groundReach: 0.12, sceneImage: scene });
+  assert.match(parts[0].text, /^Replace the white region of this photograph with this setting: walled garden/);
+  assert.match(parts[0].text, /begins exactly where this lawn ends/);
+  assert.match(parts[0].text, /up to 88% of its height, because the camera looks down on it/);
+  assert.match(parts[2].text, /The black region is the real lawn and furniture/);
+  assert.match(parts[4].text, /Recreate this garden beyond the lawn/);
+  const level = maskedParts('g', { ...product, mask: maskPng, region: 'garden', groundReach: 0.55 })[0].text;
+  assert.match(level, /up to 45% of its height;/);
+  assert.doesNotMatch(level, /looks down/);
+});
+
+test('lawn pass: refreshes the ground inside its own outline, keeping perspective and shadows', () => {
+  const parts = maskedParts('g', { ...product, mask: maskPng, region: 'lawn', sceneImage: scene });
+  assert.equal(parts.length, 4);
+  assert.match(parts[0].text, /same outline, the same perspective/);
+  assert.match(parts[0].text, /every shadow of the furniture in the same place/);
+});
+
+test('groundReach: where the lawn ends, robust to a stray patch', () => {
+  const w = 10, h = 10, g = new Uint8Array(w * h);
+  for (let y = 3; y < h; y++) for (let x = 0; x < w; x++) g[y * w + x] = 1;  // lawn from row 3 down
+  g[0 * w + 9] = 1;                                                         // stray patch at the top
+  assert.equal(groundReach(g, w, h), 0.3);
+  assert.equal(groundReach(new Uint8Array(w * h), w, h), 1);
+});
+
+import { solidGround } from '../services/maskLogic.ts';
+
+test('solidGround: fills under the lawn line and smooths a one-column notch', () => {
+  const w = 200, h = 20, g = new Uint8Array(w * h);
+  for (let x = 0; x < w; x++) for (let y = 5; y < h; y++) g[y * w + x] = 1;
+  g[10 * w + 50] = 0;                                   // a shadow the labels missed, inside the lawn
+  for (let y = 5; y < 9; y++) g[y * w + 120] = 0;       // a notch at the lawn's edge
+  const solid = solidGround(g, w, h);
+  assert.equal(solid[10 * w + 50], 1);
+  assert.equal(solid[5 * w + 120], 1);
+  assert.equal(solid[4 * w + 60], 0);
+});

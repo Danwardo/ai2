@@ -131,3 +131,42 @@ export function growMask(mask: Uint8Array, width: number, height: number, radius
   }
   return shrink ? out.map(v => (v ? 0 : 1)) : out;
 }
+
+/**
+ * Where the ground ends, as a fraction of the frame height from the top: the row each column's ground
+ * first appears, taken at the quarter of columns where it reaches highest (robust to a stray patch).
+ * 1 when there is no ground. This is what fixes the camera: a camera looking down at a lawn sees the lawn
+ * reach high up the frame; a level camera sees it stop near the middle.
+ */
+export function groundReach(ground: ArrayLike<number>, width: number, height: number) {
+  const tops: number[] = [];
+  for (let x = 0; x < width; x++) {
+    for (let y = 0; y < height; y++) if (ground[y * width + x]) { tops.push(y); break; }
+  }
+  if (tops.length < width * 0.1) return 1;
+  tops.sort((a, b) => a - b);
+  return tops[Math.floor(tops.length * 0.25)] / height;
+}
+
+/**
+ * The ground as one solid area: in each column, everything from where the labelled ground first appears
+ * down to the bottom of the frame. That top line is smoothed across neighbouring columns (a running median)
+ * so one mislabelled column does not make a notch. Columns without ground stay as labelled.
+ */
+export function solidGround(ground: ArrayLike<number>, width: number, height: number) {
+  const tops = new Int32Array(width).fill(-1);
+  for (let x = 0; x < width; x++) {
+    for (let y = 0; y < height; y++) if (ground[y * width + x]) { tops[x] = y; break; }
+  }
+  const half = Math.max(1, Math.round(width * 0.006));
+  const out = new Uint8Array(width * height);
+  for (let x = 0; x < width; x++) {
+    if (tops[x] < 0) continue;
+    const window: number[] = [];
+    for (let k = Math.max(0, x - half); k <= Math.min(width - 1, x + half); k++) if (tops[k] >= 0) window.push(tops[k]);
+    window.sort((a, b) => a - b);
+    const top = window[Math.floor(window.length / 2)];
+    for (let y = top; y < height; y++) out[y * width + x] = 1;
+  }
+  return out;
+}

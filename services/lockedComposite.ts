@@ -9,7 +9,7 @@
  * 4. Reject a result whose kept area no longer lines up with the photo (the model moved the camera).
  */
 import { prepareOriginalFrame, configureRuntime } from './furnitureCompositor';
-import { buildKeep, correlation, growMask, ALIGNMENT_THRESHOLD, GROUND_LABELS, FURNITURE_LABELS } from './maskLogic';
+import { buildKeep, correlation, growMask, groundReach, solidGround, ALIGNMENT_THRESHOLD, GROUND_LABELS, FURNITURE_LABELS } from './maskLogic';
 import { edgeStrength, findAlignment, type Level } from './registration';
 
 const WORK_SIZE = 1024;
@@ -19,7 +19,16 @@ type Frame = Awaited<ReturnType<typeof prepareOriginalFrame>>;
 export interface PhotoAnalysis {
   width: number;
   height: number;
+  /** Furniture plus the real ground it stands on (when the ground was looked for), 0 or 255. */
   keep: Uint8Array;
+  /** The real ground only (keep without the furniture), 0 or 1. Empty when the ground was not looked for. */
+  ground: Uint8Array;
+  /** The furniture cutout's alpha at this size, 0-255. */
+  furniture: Uint8Array;
+  /** Share of the frame that is ground (0-1). */
+  groundShare: number;
+  /** How far down from the top of the frame the ground reaches (0-1): low for a camera looking down at a lawn. */
+  groundReach: number;
   frame: Frame;
   image: HTMLImageElement;
 }
@@ -116,7 +125,20 @@ async function analyse(file: File, url: string, keepGround: boolean): Promise<Ph
     console.error('Scene segmentation failed; keeping only the furniture.', error);
   }
 
-  return { width, height, keep: buildKeep(width, height, furniture, ground, segFurniture, keepGround), frame, image };
+  const keep = buildKeep(width, height, furniture, ground, segFurniture, keepGround);
+  const isFurniture = (i: number) => furniture[i] >= 128 || !!segFurniture[i];
+  const labelled = new Uint8Array(width * height);
+  for (let i = 0; i < labelled.length; i++) if (keep[i] && !isFurniture(i)) labelled[i] = 1;
+  // Everything below where the lawn ends counts as ground (except furniture): a shadow or worn patch the
+  // labels missed must not become a patch of new garden in the middle of the lawn.
+  const groundOnly = keepGround ? solidGround(labelled, width, height) : new Uint8Array(width * height);
+  let groundCount = 0;
+  for (let i = 0; i < groundOnly.length; i++) {
+    if (groundOnly[i] && isFurniture(i)) groundOnly[i] = 0;
+    if (groundOnly[i]) { keep[i] = 255; groundCount++; }
+  }
+  return { width, height, keep, ground: groundOnly, furniture, groundShare: groundCount / groundOnly.length,
+    groundReach: groundReach(groundOnly, width, height), frame, image };
 }
 
 /** The real photo with everything the model may change blanked to flat grey. */
@@ -163,6 +185,67 @@ export function makeEditMask(analysis: PhotoAnalysis, paint: 'background' | 'fur
   }
   out.context.putImageData(pixels, 0, 0);
   return out.canvas.toDataURL('image/png');
+}
+
+/** A work-size 0/1 (or 0/255) mask scaled to w x h and thresholded. */
+function scaledMask(analysis: PhotoAnalysis, values: Uint8Array, w: number, h: number) {
+  const scaled = canvasContext(w, h);
+  const full = values.some(v => v > 1) ? values : values.map(v => (v ? 255 : 0));
+  scaled.context.drawImage(maskCanvas(analysis.width, analysis.height, full), 0, 0, w, h);
+  const alpha = scaled.context.getImageData(0, 0, w, h).data;
+  const out = new Uint8Array(w * h);
+  for (let i = 0; i < out.length; i++) out[i] = alpha[i * 4 + 3] >= 128 ? 1 : 0;
+  return out;
+}
+
+function maskPng(white: Uint8Array, w: number, h: number) {
+  const out = canvasContext(w, h);
+  const pixels = out.context.createImageData(w, h);
+  for (let i = 0; i < white.length; i++) {
+    const v = white[i] ? 255 : 0;
+    pixels.data[i * 4] = v; pixels.data[i * 4 + 1] = v; pixels.data[i * 4 + 2] = v; pixels.data[i * 4 + 3] = 255;
+  }
+  out.context.putImageData(pixels, 0, 0);
+  return out.canvas.toDataURL('image/png');
+}
+
+/**
+ * Masks that keep the photo's own camera. The real ground fixes where the camera is: how far the lawn runs
+ * up the frame, and how it recedes, are this camera's height and tilt. So the ground's outline is never
+ * left to the model:
+ * 'garden': white beyond the real ground (where the new garden goes), black on the ground and furniture.
+ * 'lawn':   white on the real ground (to be refreshed inside its own outline), black everywhere else.
+ * Both reach a pixel or two into the furniture's edge, which is replaced by the real furniture afterwards.
+ */
+export function makeRegionMask(analysis: PhotoAnalysis, region: 'garden' | 'lawn', width?: number) {
+  const { image } = analysis;
+  const w = Math.round(width ?? Math.min(image.naturalWidth, SEND_SIZE * image.naturalWidth / Math.max(image.naturalWidth, image.naturalHeight)));
+  const h = Math.max(1, Math.round(w * image.naturalHeight / image.naturalWidth));
+  const step = Math.max(1, Math.round(w / 1000));
+  const furniture = furnitureAt(analysis, w, h);
+  const inner = growMask(furniture, w, h, -step);
+  const furnitureEdge = furniture.map((v, i) => (v && !inner[i] ? 1 : 0));
+  let white: Uint8Array;
+  if (region === 'garden') {
+    const keep = scaledMask(analysis, analysis.keep, w, h);
+    white = growMask(keep, w, h, -step).map(v => (v ? 0 : 1));
+  } else {
+    const ground = scaledMask(analysis, analysis.ground, w, h);
+    const nearGround = growMask(ground, w, h, step);
+    white = ground.map((v, i) => (v || (furnitureEdge[i] && nearGround[i]) ? 1 : 0));
+  }
+  return maskPng(white, w, h);
+}
+
+function furnitureAt(analysis: PhotoAnalysis, w: number, h: number) {
+  const { frame } = analysis;
+  const layer = canvasContext(w, h);
+  const fs = w / frame.width;
+  layer.context.drawImage(frame.canvas, frame.left * fs, frame.top * fs, frame.canvas.width * fs, frame.canvas.height * fs);
+  const alpha = layer.context.getImageData(0, 0, w, h).data;
+  const furniture = new Uint8Array(w * h);
+  for (let i = 0; i < furniture.length; i++) furniture[i] = alpha[i * 4 + 3] > 127 ? 1 : 0;
+  return furniture;
 }
 
 /** The real furniture (stage 1 cutout) on a lined-up background, at the background's size. For the relight pass. */
@@ -283,7 +366,7 @@ export async function alignModel(analysis: PhotoAnalysis, generatedUrl: string) 
     // Furniture mask at this size, pulled in by a pixel at the finer levels. The background is replaced, so
     // pixels on the outline (whose edge strength depends on what is behind) say little about the furniture.
     const mask = canvasContext(width, height);
-    mask.context.drawImage(maskCanvas(analysis.width, analysis.height, analysis.keep), 0, 0, width, height);
+    mask.context.drawImage(maskCanvas(analysis.width, analysis.height, analysis.furniture), 0, 0, width, height);
     const alpha = mask.context.getImageData(0, 0, width, height).data;
     let inside = new Uint8Array(width * height);
     for (let i = 0; i < inside.length; i++) inside[i] = alpha[i * 4 + 3] >= 100 ? 1 : 0;
@@ -313,7 +396,7 @@ export async function alignModel(analysis: PhotoAnalysis, generatedUrl: string) 
   frame.context.drawImage(generated, (width - generated.naturalWidth * k) / 2, (height - generated.naturalHeight * k) / 2,
     generated.naturalWidth * k, generated.naturalHeight * k);
   const identity = Math.abs(alignment.scale - 1) < 0.004 && Math.abs(alignment.shiftX) < 0.002 && Math.abs(alignment.shiftY) < 0.002;
-  if (identity) return { url: frame.canvas.toDataURL('image/jpeg', 0.95), alignment, adjusted: false };
+  if (identity) return { url: frame.canvas.toDataURL('image/jpeg', 0.95), alignment, adjusted: false, width };
 
   const out = canvasContext(width, height);
   // Underlay for any strip the shift leaves uncovered at the edges.
@@ -325,5 +408,5 @@ export async function alignModel(analysis: PhotoAnalysis, generatedUrl: string) 
   out.context.drawImage(frame.canvas,
     (-cx - tx) / alignment.scale + cx, (-cy - ty) / alignment.scale + cy,
     width / alignment.scale, height / alignment.scale);
-  return { url: out.canvas.toDataURL('image/jpeg', 0.95), alignment, adjusted: true };
+  return { url: out.canvas.toDataURL('image/jpeg', 0.95), alignment, adjusted: true, width };
 }

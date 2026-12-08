@@ -10,6 +10,14 @@ export type PhotoResult = Pick<ImageItem, 'status' | 'resultUrl' | 'seoKeywords'
 export interface RejectedAttempt { url: string; score: number; scale: number; shiftX: number; shiftY: number }
 
 /** Everything needed to show and re-render the stages of one photo without another model call. */
+/**
+ * How stage 2 treats the ground. The real ground's outline is what fixes the camera's height and tilt.
+ * refresh: new garden beyond the real lawn, then the lawn refreshed inside its own outline.
+ * keep:    new garden beyond the real lawn; the real lawn stays exactly.
+ * rebuild: everything but the furniture is repainted (the model chooses the camera, which can drift).
+ */
+export type GroundMode = 'refresh' | 'keep' | 'rebuild';
+
 export interface PhotoStages {
   /** Stage 2: what the real furniture is placed on. */
   backgroundUrl: string;
@@ -24,6 +32,15 @@ export interface PhotoStages {
   alignment?: { scale: number; shiftX: number; shiftY: number };
   /** Nano Banana's image as returned, when it had to be lined up. */
   rawUrl?: string;
+  /** The ground mode used (after falling back to rebuild when no ground was found). */
+  groundMode?: GroundMode;
+  /** How far down the frame the real ground ends (0 top, 1 bottom), and its share of the frame. */
+  groundReach?: number;
+  groundShare?: number;
+  /** The garden pass (new garden beyond the real lawn), when the lawn pass then refreshed the lawn. */
+  gardenUrl?: string;
+  /** How well the lawn pass lined up; below ALIGN_THRESHOLD the real lawn from the garden pass is kept. */
+  lawnScore?: number;
   /** Stage 2 was a masked edit: the furniture was locked by a mask, not only by the prompt. */
   masked?: boolean;
   /** The batch's scene photo was sent with this photo's request. */
@@ -94,6 +111,13 @@ export interface FurnitureInsertion {
   relight?: boolean;
   /** With `mask`: the batch's scene photo, for the model to recreate that garden around this photo. */
   sceneImage?: string;
+  /**
+   * With `mask`: which part is painted. 'garden': beyond the real ground, which stays and fixes the camera.
+   * 'lawn': the real ground only, refreshed inside its own outline. Unset: everything but the furniture.
+   */
+  region?: 'garden' | 'lawn';
+  /** With region 'garden': how far down the frame the real ground ends (0 top, 1 bottom). */
+  groundReach?: number;
   aspectRatio?: SupportedAspectRatio;
 }
 

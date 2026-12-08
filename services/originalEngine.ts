@@ -124,6 +124,43 @@ export function maskedParts(setting: string, product: FurnitureInsertion): Brief
       { image: product.mask },
     ];
   }
+  if (product.region === 'lawn') {
+    return [
+      { text: [
+        'Make the ground in the white region a well-kept version of itself: for grass, a healthy, evenly mown lawn with fine natural texture and an even green; for paving or a path, clean and even.',
+        'Keep it exactly where it is: the same outline, the same perspective receding into the distance, the same mowing direction and the same light, with every shadow of the furniture in the same place, with the same shape and softness.',
+        'Keep everything outside the white region exactly as it is.',
+      ].join('\n') },
+      { image: product.source },
+      { text: MASK_SENTENCE },
+      { image: product.mask },
+    ];
+  }
+  if (product.region === 'garden') {
+    const reach = product.groundReach;
+    const up = reach !== undefined && reach < 1 ? Math.round((1 - reach) * 100) : null;
+    const camera = up === null ? ''
+      : ` In this photograph the lawn fills the frame from the bottom up to ${up}% of its height${up >= 60 ? ', because the camera looks down on it' : ''}; that line stays exactly where it is.`;
+    const garden: BriefPart[] = [
+      { text: [
+        `Replace the white region of this photograph with this setting: ${setting.trim() || 'a well-kept English garden'}`,
+        'The lawn and the furniture are real and stay exactly as they are. The new garden begins exactly where this lawn ends, at the distance of the lawn\'s far edge.',
+        `Keep this camera: its position, height, tilt and lens.${camera} Show the new garden as this camera sees it, standing on the far edge of the lawn, with everything sized for that distance, using the furniture for scale.`,
+        'Match the photograph\'s light direction, focus and background blur, grain and contrast, so the result reads as one untouched frame from the same camera.',
+        'Add no furniture, people or props.',
+      ].join('\n') },
+      { image: product.source },
+      { text: MASK_SENTENCE + ' The black region is the real lawn and furniture: leave it exactly as it is.' },
+      { image: product.mask },
+    ];
+    if (product.sceneImage) {
+      garden.push(
+        { text: 'The next image is the garden this set of photos is taken in. Recreate this garden beyond the lawn, seen from this photograph\'s own camera position, height and tilt: only what fits in the white region, at that distance. Do not copy its framing, its lawn or its furniture.' },
+        { image: product.sceneImage },
+      );
+    }
+    return garden;
+  }
   const parts: BriefPart[] = [
     { text: [
       `Replace the background of this photograph of garden furniture with this setting: ${setting.trim() || 'a well-kept English garden'}`,

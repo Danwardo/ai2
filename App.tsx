@@ -11,9 +11,9 @@ import {
   generateSeoKeywords 
 } from './services/geminiService';
 import { encodeCatalogueImage, imageFileExtension, generateSeoFilename, resizeImageToMax, urlToBase64 } from './services/imageProcessor';
-import { PhotoStages, RejectedAttempt, ImageItem, ReferenceScene, InsertionSettings } from './types';
+import { PhotoStages, RejectedAttempt, ImageItem, ReferenceScene, InsertionSettings, type GroundMode, type FurnitureInsertion } from './types';
 import { composeFurniture, getFurnitureCutout } from './services/furnitureCompositor';
-import { analysePhoto, makeFillSource, compositeLocked, alignModel, makeEditMask, compositeFurniture } from './services/lockedComposite';
+import { analysePhoto, compositeLocked, alignModel, makeEditMask, makeRegionMask, compositeFurniture } from './services/lockedComposite';
 import { ALIGN_THRESHOLD } from './services/registration';
 import { renderStages } from './services/stagedComposite';
 import { DEFAULT_STAGE_SETTINGS, type StageSettings } from './services/colourLogic';
@@ -103,8 +103,12 @@ const App: React.FC = () => {
     setInsertionMode(next === 'cutout' ? 'cutout' : 'nano');
   };
   const [orientation, setOrientation] = useState('');
-  // Keep the real lawn or paving from each photo; the model only paints what is behind it.
-  const [keepRealGround, setKeepRealGround] = useState(false);
+  // How stage 2 treats the ground: the real ground's outline holds the camera's height and tilt.
+  const [groundMode, setGroundMode] = useState<GroundMode>(() => {
+    const stored = readSetting('ground-mode');
+    return stored === 'keep' || stored === 'rebuild' ? stored : 'refresh';
+  });
+  useEffect(() => writeSetting('ground-mode', groundMode), [groundMode]);
   const [varyViewpoints, setVaryViewpoints] = useState(true);
   const [useInspiration, setUseInspiration] = useState(false);
   const inspired = insertionMode === 'nano' && useInspiration && !!activeScene;
@@ -115,7 +119,7 @@ const App: React.FC = () => {
   const running = useRef(false);
   const compositionKey = (scene: ReferenceScene, sceneInspired = inspired) => JSON.stringify([
     scene.id, scene.sourceItemId && shareScenePhoto ? 'scene photo' : scene.sceneText ?? null, relightPass, insertionMode === 'cutout' ? [settings.anchor, settings.customPoint, settings.scaleDepth, settings.lockGroundShadows] : null,
-    varyViewpoints, insertionMode, sceneInspired, insertionMode === 'nano' ? prompt.trim() : null, keepRealGround,
+    varyViewpoints, insertionMode, sceneInspired, insertionMode === 'nano' ? prompt.trim() : null, groundMode,
     insertionMode === 'nano' ? orientation.trim() : null,
     varyViewpoints || insertionMode === 'nano' ? settings.performanceSpeed : null,
   ]);
@@ -230,27 +234,32 @@ const App: React.FC = () => {
 
   const ATTEMPTS = 3;
   const lockedPhoto = async (item: ImageItem, setting: string, onModel: (model: string) => void,
-    stageSettings: StageSettings = stageDefaults, keepGround = keepRealGround, sceneImage?: string,
+    stageSettings: StageSettings = stageDefaults, mode: GroundMode = groundMode, sceneImage?: string,
   ): Promise<{ resultUrl: string; stages?: PhotoStages; rejected: RejectedAttempt[] }> => {
-    // Stage 1, the cutout, runs in the browser. Stage 2 needs it: the mask is made from it.
+    const keepGround = mode !== 'rebuild';
+    // Stage 1, the cutout (and the real ground, found by scene labels), runs in the browser. The masks are made from it.
     let analysis: Awaited<ReturnType<typeof analysePhoto>> | null = null;
     try {
       analysis = await analysePhoto(item.file, item.previewUrl, keepGround);
     } catch (error) {
       console.error('Furniture cutout failed; asking for the background without a mask.', error);
     }
+    const source = await prepareSource(item);
     if (!analysis) {
       // Without a cutout there is no mask and no stages; the model's own result is still usable.
-      const source = await prepareSource(item);
       const generated = await generateEmptyScene(setting, settings.performanceSpeed, undefined,
         { source, aspectRatio: item.aspectRatio, refreshGround: true }, engine, onModel);
       return { resultUrl: generated, rejected: [] };
     }
-    const request = keepGround
-      ? { source: makeFillSource(analysis), aspectRatio: item.aspectRatio, fill: true }
-      : { source: await prepareSource(item), aspectRatio: item.aspectRatio, mask: makeEditMask(analysis, 'background'), sceneImage };
+    // With no ground found there is nothing to hold the camera; repaint everything but the furniture.
+    const used: GroundMode = keepGround && analysis.groundShare < 0.02 ? 'rebuild' : mode;
+    const request: FurnitureInsertion = used === 'rebuild'
+      ? { source, aspectRatio: item.aspectRatio, mask: makeEditMask(analysis, 'background'), sceneImage }
+      : { source, aspectRatio: item.aspectRatio, mask: makeRegionMask(analysis, 'garden'), region: 'garden',
+          groundReach: analysis.groundReach, sceneImage };
     const rejected: RejectedAttempt[] = [];
     for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+      // Garden pass (or the whole background in rebuild mode).
       const generated = await generateEmptyScene(setting, settings.performanceSpeed, undefined, request, engine, onModel);
       // The mask holds the furniture, but the model can still zoom or shift slightly. Measure that over the
       // furniture and undo it, keeping the photo's own crop; reject a changed angle or layout.
@@ -261,15 +270,41 @@ const App: React.FC = () => {
         console.warn(`Background for ${item.file.name} could not be lined up (match ${score.toFixed(2)}); retrying.`);
         continue;
       }
-      const background = keepGround ? await compositeLocked(analysis, aligned.url, true, false) : null;
-      const backgroundUrl = background ? background.dataUrl : aligned.url;
+      let backgroundUrl = aligned.url;
+      let gardenUrl: string | undefined;
+      let lawnScore: number | undefined;
+      if (used === 'keep') {
+        // The real ground exactly as photographed, over the model's copy of it.
+        backgroundUrl = (await compositeLocked(analysis, aligned.url, true, false)).dataUrl;
+      } else if (used === 'refresh') {
+        // Lawn pass: the real lawn made well-kept inside its own outline, so its perspective cannot move.
+        // If it does not line up twice, the real lawn from the garden pass is kept.
+        for (let lawnAttempt = 0; lawnAttempt < 2; lawnAttempt++) {
+          try {
+            const lawn = await generateEmptyScene(setting, settings.performanceSpeed, undefined, {
+              source: aligned.url, aspectRatio: item.aspectRatio, region: 'lawn',
+              mask: makeRegionMask(analysis, 'lawn', aligned.width),
+            }, engine);
+            const lawnAligned = await alignModel(analysis, lawn);
+            lawnScore = lawnAligned.alignment.score;
+            if (lawnScore >= ALIGN_THRESHOLD) {
+              gardenUrl = aligned.url;
+              backgroundUrl = lawnAligned.url;
+              break;
+            }
+          } catch (error) {
+            console.error('The lawn pass failed; keeping the real lawn.', error);
+            break;
+          }
+        }
+      }
 
       // Relight pass: the real furniture on the new background, relit by Nano Banana inside a furniture mask.
       // Stage 3 copies only the smooth light from it onto the real furniture.
-      let modelUrl = aligned.url;
+      let modelUrl = backgroundUrl;
       let relightUrl: string | undefined;
       let relightScore: number | undefined;
-      if (relightPass && !keepGround) {
+      if (relightPass) {
         try {
           const composite = await compositeFurniture(analysis, backgroundUrl);
           const relit = await generateEmptyScene(setting, settings.performanceSpeed, undefined, {
@@ -294,7 +329,8 @@ const App: React.FC = () => {
       const stages = await renderPhotoStages(item, {
         backgroundUrl, modelUrl, setting, keepGround, score,
         alignment: { scale, shiftX, shiftY }, rawUrl: aligned.adjusted ? generated : undefined,
-        masked: !keepGround, sceneShared: !!sceneImage && !keepGround, relightUrl, relightScore,
+        masked: true, sceneShared: !!sceneImage, relightUrl, relightScore,
+        groundMode: used, groundReach: analysis.groundReach, groundShare: analysis.groundShare, gardenUrl, lawnScore,
       }, stageSettings);
       return { resultUrl: stages.finalUrl, stages, rejected };
     }
@@ -390,7 +426,7 @@ const App: React.FC = () => {
     const started = performance.now();
     try {
       let model = '';
-      const out = await lockedPhoto(item, item.stages.setting, value => { model = value; }, item.stages.settings, item.stages.keepGround,
+      const out = await lockedPhoto(item, item.stages.setting, value => { model = value; }, item.stages.settings, groundMode,
         await sceneImageFor(activeScene, item));
       setImages(prev => prev.map(img => img.id === id ? {
         ...img, status: 'completed', model, resultUrl: out.resultUrl, stages: out.stages, rejected: out.rejected, seoKeywords: '',
@@ -545,7 +581,7 @@ const App: React.FC = () => {
               ? prompt.trim() || scene?.description || ''
               : scene.sceneText + (prompt.trim() && prompt.trim() !== scene.description ? '\nAlso: ' + prompt.trim() : '');
             ({ resultUrl, stages, rejected } = await lockedPhoto(item, setting, value => { model = value; },
-              item.stages?.settings ?? stageDefaults, keepRealGround, sceneImage));
+              item.stages?.settings ?? stageDefaults, groundMode, sceneImage));
           } else if (insertionMode === 'nano') {
             const [reference, source] = await Promise.all([
               scene && !scene.sceneText ? getReference() : undefined,
@@ -725,9 +761,6 @@ const App: React.FC = () => {
         for (const view of stageList(item).slice(1)) {
           if (view.url.startsWith('data:')) add(`${dir}/${view.file.slice(baseName(item).length + 1)}.${dataUrlExtension(view.url)}`, dataUrlBytes(view.url));
         }
-        if (item.stages?.keepGround && item.stages.modelUrl !== item.stages.backgroundUrl && item.stages.modelUrl.startsWith('data:')) {
-          add(`${dir}/2b-nano-banana-lined-up.${dataUrlExtension(item.stages.modelUrl)}`, dataUrlBytes(item.stages.modelUrl));
-        }
         photos.push({
           folder: dir,
           file: item.file.name,
@@ -753,7 +786,13 @@ const App: React.FC = () => {
             ? { match: Math.round((item.stages.relightScore ?? 0) * 1000) / 1000, usedForStage3: (item.stages.relightScore ?? 0) >= ALIGN_THRESHOLD }
             : 'not run'),
           stageSettings: item.stages?.settings,
-          keepRealGround: item.stages?.keepGround,
+          groundMode: item.stages?.groundMode,
+          lawnReachesUpFrame: item.stages?.groundReach !== undefined && item.stages.groundReach < 1
+            ? `${Math.round((1 - item.stages.groundReach) * 100)}%` : undefined,
+          lawnShareOfFrame: item.stages?.groundShare !== undefined ? Math.round(item.stages.groundShare * 1000) / 1000 : undefined,
+          lawnPass: item.stages?.groundMode === 'refresh'
+            ? { match: item.stages.lawnScore !== undefined ? Math.round(item.stages.lawnScore * 1000) / 1000 : undefined, used: !!item.stages.gardenUrl }
+            : undefined,
           colourReference: item.id === gradeRefId,
           textSentToModel: item.stages?.setting,
         });
@@ -765,7 +804,7 @@ const App: React.FC = () => {
       const manifest = {
         app: { version: APP_VERSION, commit: APP_COMMIT, built: APP_BUILT },
         created: stamp.toISOString(),
-        engine, backgroundModel: engineNames[engine], insertionMode, quality: settings.performanceSpeed, keepRealGround,
+        engine, backgroundModel: engineNames[engine], insertionMode, quality: settings.performanceSpeed, groundMode,
         shareScenePhoto, relightPass, furnitureAngle: orientation.trim() || undefined,
         sceneDescription: prompt.trim(),
         scene: activeScene ? { title: activeScene.title, model: activeScene.model, sourcePhoto: images.find(i => i.id === activeScene.sourceItemId)?.file.name } : undefined,
@@ -779,10 +818,10 @@ const App: React.FC = () => {
         'One folder per photo:',
         '  0-original          the photo as uploaded',
         '  1-cutout            the real furniture, exactly as photographed',
-        '  2-background        what the furniture is placed on (Nano Banana masked edit: garden, ground, shadows)',
+        '  2-background        what the furniture is placed on: the garden pass with the lawn refreshed inside its outline',
         '  2c-relight-pass     Nano Banana relighting the real furniture on that background; stage 3 copies its light',
         '  2a-nano-banana-raw  Nano Banana\'s image as returned, when it zoomed or shifted and had to be lined up',
-        '  2b-nano-banana-lined-up  Nano Banana\'s image lined up, when it differs from 2 (keep-real-ground mode)',
+        '  2b-garden-pass      the new garden painted only beyond the real lawn (the lawn\'s outline holds the camera)',
         '  x-rejected-attempt  results that could not be lined up (changed angle or layout), with their match in manifest.json',
         '  3-colour-cast       real furniture on the background, with the scene\'s light and colour',
         '  4-edges-shadows     edge fringe removed, outline softened, extra contact shadows',
@@ -1001,14 +1040,22 @@ const App: React.FC = () => {
                 </Field>
               )}
               {sceneFirst && (
-                <Toggle checked={relightPass} disabled={busy || keepRealGround} onChange={setRelightPass}
-                  label="Relight the furniture for the garden"
-                  description="One extra, quicker request per photo. Nano Banana relights your real furniture on the new background, and stage 3 copies only that light onto it." />
+                <Field label="Ground and camera"
+                  hint={groundMode === 'rebuild'
+                    ? 'Nano Banana repaints the ground as well, so it chooses the camera height and tilt. Furniture may not sit right.'
+                    : 'Your real lawn\'s outline holds the camera height and tilt: the new garden starts where your lawn ends, from the same viewpoint.'}>
+                  <select value={groundMode} disabled={busy} className={inputClass}
+                    onChange={event => setGroundMode(event.target.value as GroundMode)}>
+                    <option value="refresh">Keep the photo's camera, refresh the lawn (recommended)</option>
+                    <option value="keep">Keep the photo's camera and the real lawn</option>
+                    <option value="rebuild">Repaint the ground too (camera can drift)</option>
+                  </select>
+                </Field>
               )}
               {sceneFirst && (
-                <Toggle checked={keepRealGround} disabled={busy} onChange={setKeepRealGround}
-                  label="Keep the real lawn or paving exactly"
-                  description="Off: the model recreates a well-kept version of your ground. On: your real ground and shadows are kept, for photos where they already look good." />
+                <Toggle checked={relightPass} disabled={busy} onChange={setRelightPass}
+                  label="Relight the furniture for the garden"
+                  description="One extra, quicker request per photo. Nano Banana relights your real furniture on the new background, and stage 3 copies only that light onto it." />
               )}
               {!direct && !(sceneFirst && activeScene?.sceneText && !inspired) && (
                 <Field label="Batch backgrounds">
