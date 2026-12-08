@@ -13,6 +13,7 @@ interface PhotoRailProps {
   onAdd: () => void;
   onClear: () => void;
   onLoadSamples: () => void;
+  loadingSamples?: boolean;
   onDropFiles: (files: File[]) => void;
   /** True when the item's result was made with earlier settings. */
   isStale: (item: ImageItem) => boolean;
@@ -31,7 +32,7 @@ function statusText(item: ImageItem, stale: boolean) {
 
 /** Contact sheet of the batch. Shows the finished photo once there is one. */
 const PhotoRail: React.FC<PhotoRailProps> = ({
-  images, activeId, sceneSourceId, colourRefId, busy, onSelect, onRemove, onAdd, onClear, onLoadSamples, onDropFiles, isStale,
+  images, activeId, sceneSourceId, colourRefId, busy, onSelect, onRemove, onAdd, onClear, onLoadSamples, loadingSamples, onDropFiles, isStale,
 }) => {
   const [dragging, setDragging] = useState(false);
   const drop = (event: React.DragEvent<HTMLElement>) => {
@@ -62,7 +63,7 @@ const PhotoRail: React.FC<PhotoRailProps> = ({
           <p className="text-sm text-neutral-200">Drop furniture photos here</p>
           <p className="text-xs text-neutral-400">Full-size camera originals give the sharpest results.</p>
           <Button onClick={onAdd}>Add photos</Button>
-          <Button variant="quiet" className="text-xs" onClick={onLoadSamples}>Load sample photos</Button>
+          <Button variant="quiet" className="text-xs" disabled={loadingSamples} onClick={onLoadSamples}>{loadingSamples ? 'Loading the test photos…' : 'Load the four test photos'}</Button>
         </div>
       ) : (
         <ul className="grid min-h-0 flex-1 grid-cols-2 content-start gap-3 overflow-y-auto px-4 pb-4">

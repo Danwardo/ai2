@@ -24,6 +24,14 @@ export interface PhotoStages {
   alignment?: { scale: number; shiftX: number; shiftY: number };
   /** Nano Banana's image as returned, when it had to be lined up. */
   rawUrl?: string;
+  /** Stage 2 was a masked edit: the furniture was locked by a mask, not only by the prompt. */
+  masked?: boolean;
+  /** The batch's scene photo was sent with this photo's request. */
+  sceneShared?: boolean;
+  /** The relight pass: Nano Banana relit the real furniture on the new background (lined up). */
+  relightUrl?: string;
+  /** How well the relight pass lined up with the photo; its light is used only at ALIGN_THRESHOLD or above. */
+  relightScore?: number;
   /** Where the cutout sits in the photo, as fractions of its width and height. */
   cutoutBox?: { left: number; top: number; width: number; height: number };
   settings: StageSettings;
@@ -77,6 +85,15 @@ export interface FurnitureInsertion {
   fill?: boolean;
   /** Recreate the ground as a well-kept version of itself and replace the background; furniture is restored by the app. */
   refreshGround?: boolean;
+  /**
+   * Masked edit (Nano Banana 2.1): a black and white PNG the size of image 1. White is what the model may
+   * paint, black is left alone. Without `relight`, white is everything but the furniture.
+   */
+  mask?: string;
+  /** With `mask`: the white area is the furniture, and the model only changes how it is lit. */
+  relight?: boolean;
+  /** With `mask`: the batch's scene photo, for the model to recreate that garden around this photo. */
+  sceneImage?: string;
   aspectRatio?: SupportedAspectRatio;
 }
 

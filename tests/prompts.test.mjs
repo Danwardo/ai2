@@ -164,3 +164,50 @@ test('refresh request: model recreates the ground from the real one and replaces
   assert.match(text, /Relight the furniture for the new setting/);
   assert.match(text, /Keep the direction of the light/);
 });
+
+import { maskedParts, MASK_SENTENCE } from '../services/originalEngine.ts';
+import { growMask } from '../services/maskLogic.ts';
+
+const maskPng = 'data:image/png;base64,TUFTSw==';
+
+test('masked edit: brief, photo, mask sentence, mask, then the scene photo; Nano Banana 2.1', async () => {
+  const client = fakeClient();
+  await generateOriginal(client, { engine: 'hybrid', description: 'walled cottage garden', imageSize: '2K', aspectRatio: '3:2',
+    furniture: { ...product, mask: maskPng, sceneImage: scene } });
+  const [req] = client.calls;
+  assert.equal(req.model, 'gemini-nano-banana-2.1');
+  const parts = req.contents.parts;
+  assert.match(parts[0].text, /^Replace the background of this photograph of garden furniture with this setting: walled cottage garden/);
+  assert.match(parts[0].text, /Furniture cut off by the edge of the photo stays cut off/);
+  assert.equal(parts[1].inlineData.data, 'AA==');
+  assert.ok(parts[2].text.startsWith(MASK_SENTENCE));
+  assert.equal(parts[3].inlineData.mimeType, 'image/png');
+  assert.match(parts[4].text, /Recreate this garden around the furniture/);
+  assert.equal(parts[5].inlineData.data, 'U0NFTkU=');
+  assert.equal(parts.length, 6);
+  assert.equal(req.config.systemInstruction, undefined);
+});
+
+test('masked edit without a scene photo, and the relight pass', () => {
+  const plain = maskedParts('garden', { ...product, mask: maskPng });
+  assert.equal(plain.length, 4);
+  const relight = maskedParts('garden', { ...product, mask: maskPng, relight: true, sceneImage: scene });
+  assert.equal(relight.length, 4);
+  assert.match(relight[0].text, /^Relight the furniture/);
+  assert.match(relight[0].text, /keep the framing exactly the same/);
+  assert.equal(relight[2].text, MASK_SENTENCE);
+  for (const part of [...plain, ...relight]) if ('text' in part) assert.doesNotMatch(part.text, /photorealistic|4K|professional|golden glow|lush|vibrant|stunning|HDR/i);
+});
+
+test('growMask: grows and shrinks a block by a radius', () => {
+  const w = 9, h = 9, m = new Uint8Array(w * h);
+  for (let y = 3; y < 6; y++) for (let x = 3; x < 6; x++) m[y * w + x] = 1;
+  const grown = growMask(m, w, h, 1);
+  assert.equal(grown.reduce((a, b) => a + b, 0), 25);
+  assert.equal(grown[2 * w + 2], 1);
+  assert.equal(grown[1 * w + 1], 0);
+  const shrunk = growMask(m, w, h, -1);
+  assert.equal(shrunk.reduce((a, b) => a + b, 0), 1);
+  assert.equal(shrunk[4 * w + 4], 1);
+  assert.deepEqual(growMask(m, w, h, 0), m);
+});

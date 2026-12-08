@@ -1,3 +1,4 @@
+import { ALIGN_THRESHOLD } from '../../services/registration';
 import React from 'react';
 import type { PhotoStages } from '../../types';
 import type { StageSettings } from '../../services/colourLogic';
@@ -44,7 +45,10 @@ const AdjustPanel: React.FC<AdjustPanelProps> = ({
     <div className="space-y-6">
       <Group number={3} title="Colour cast">
         <Slider label="Match the scene's light" value={s.colourCast} min={0} max={100}
-          hint="0 leaves the furniture as photographed"
+          hint={stages.relightUrl && (stages.relightScore ?? 0) >= ALIGN_THRESHOLD
+            ? 'Light taken from the relight pass. 0 leaves the furniture as photographed'
+            : stages.relightUrl ? 'The relight pass did not line up, so there is little light to take. 0 leaves the furniture as photographed'
+            : '0 leaves the furniture as photographed'}
           onChange={value => set('colour', { colourCast: value })} />
         <Slider label="Warmth" value={s.warmth} min={-50} max={50} onChange={value => set('colour', { warmth: value })} />
         <Slider label="Brightness" value={s.brightness} min={-50} max={50} onChange={value => set('colour', { brightness: value })} />

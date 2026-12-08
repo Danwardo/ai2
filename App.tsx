@@ -1,5 +1,5 @@
 import type { Engine } from './types';
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import ReferenceSceneManager from './components/ReferenceSceneManager';
 import PlacementControls from './components/PlacementControls';
 import { 
@@ -13,7 +13,7 @@ import {
 import { encodeCatalogueImage, imageFileExtension, generateSeoFilename, resizeImageToMax, urlToBase64 } from './services/imageProcessor';
 import { PhotoStages, RejectedAttempt, ImageItem, ReferenceScene, InsertionSettings } from './types';
 import { composeFurniture, getFurnitureCutout } from './services/furnitureCompositor';
-import { analysePhoto, makeFillSource, compositeLocked, alignModel } from './services/lockedComposite';
+import { analysePhoto, makeFillSource, compositeLocked, alignModel, makeEditMask, compositeFurniture } from './services/lockedComposite';
 import { ALIGN_THRESHOLD } from './services/registration';
 import { renderStages } from './services/stagedComposite';
 import { DEFAULT_STAGE_SETTINGS, type StageSettings } from './services/colourLogic';
@@ -24,21 +24,7 @@ import { Button, Field, Section, Toggle, inputClass } from './components/studio/
 import { stageList, baseName, type StageKey } from './components/studio/stages';
 import { createZip, dataUrlBytes, dataUrlExtension, type ZipEntry } from './services/zip';
 import { APP_VERSION, APP_COMMIT, APP_BUILT } from './services/version';
-
-const SAMPLE_FURNITURE_URLS = [
-  {
-    name: 'Scandi-Armchair.jpg',
-    url: 'https://images.unsplash.com/photo-1598300042247-d088f8ab3a91?auto=format&fit=crop&w=800&q=80'
-  },
-  {
-    name: 'Minimalist-Lounge-Chair.jpg',
-    url: 'https://images.unsplash.com/photo-1567538096630-e0c55bd6374c?auto=format&fit=crop&w=800&q=80'
-  },
-  {
-    name: 'Oak-Dining-Chair.jpg',
-    url: 'https://images.unsplash.com/photo-1503602642458-232111445657?auto=format&fit=crop&w=800&q=80'
-  }
-];
+import { loadTestPhotos, DEFAULT_SCENE_DESCRIPTION, readSetting, writeSetting } from './services/testPhotos';
 
 const GARDEN_SPOTS = [
   'Move to the edge of the lawn beside the planted border. Frame across the lawn, with planting much closer to one side of the camera.',
@@ -77,7 +63,17 @@ const App: React.FC = () => {
   const gradeStrengthRef = useRef(60);
   const restageVersions = useRef(new Map<string, number>());
   const restageTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
-  const [prompt, setPrompt] = useState<string>('');
+  // The description stays between visits; it starts as the test scene.
+  const [prompt, setPrompt] = useState<string>(() => readSetting('description') ?? DEFAULT_SCENE_DESCRIPTION);
+  useEffect(() => writeSetting('description', prompt), [prompt]);
+  // Send the scene photo with every other photo, asking for that garden from each photo's own angle.
+  const [shareScenePhoto, setShareScenePhoto] = useState(() => readSetting('share-scene-photo') !== 'off');
+  useEffect(() => writeSetting('share-scene-photo', shareScenePhoto ? 'on' : 'off'), [shareScenePhoto]);
+  // A second, quick request that relights the real furniture on the new background, for stage 3.
+  const [relightPass, setRelightPass] = useState(() => readSetting('relight-pass') !== 'off');
+  useEffect(() => writeSetting('relight-pass', relightPass ? 'on' : 'off'), [relightPass]);
+  const [openWithTestPhotos, setOpenWithTestPhotos] = useState(() => readSetting('test-photos') !== 'off');
+  useEffect(() => writeSetting('test-photos', openWithTestPhotos ? 'on' : 'off'), [openWithTestPhotos]);
   
   // Reference Scene state
   const [activeScene, setActiveScene] = useState<ReferenceScene | null>(null);
@@ -92,7 +88,7 @@ const App: React.FC = () => {
   });
 
   const [insertionMode, setInsertionMode] = useState<'nano' | 'cutout'>('nano');
-  const [engine, setEngine] = useState<Engine>('original');
+  const [engine, setEngine] = useState<Engine>('hybrid');
   const selected = insertionMode === 'cutout' ? 'cutout' : engine;
   // Keep one result per method per upload. Switching never starts a paid request.
   const switchMethod = (next: Engine | 'cutout') => {
@@ -118,14 +114,14 @@ const App: React.FC = () => {
   const [actionError, setActionError] = useState('');
   const running = useRef(false);
   const compositionKey = (scene: ReferenceScene, sceneInspired = inspired) => JSON.stringify([
-    scene.id, scene.sceneText ?? null, insertionMode === 'cutout' ? [settings.anchor, settings.customPoint, settings.scaleDepth, settings.lockGroundShadows] : null,
+    scene.id, scene.sourceItemId && shareScenePhoto ? 'scene photo' : scene.sceneText ?? null, relightPass, insertionMode === 'cutout' ? [settings.anchor, settings.customPoint, settings.scaleDepth, settings.lockGroundShadows] : null,
     varyViewpoints, insertionMode, sceneInspired, insertionMode === 'nano' ? prompt.trim() : null, keepRealGround,
     insertionMode === 'nano' ? orientation.trim() : null,
     varyViewpoints || insertionMode === 'nano' ? settings.performanceSpeed : null,
   ]);
   const direct = !activeScene && insertionMode === 'nano' && !!prompt.trim();
   const currentKey = direct
-    ? JSON.stringify(['direct', prompt.trim(), orientation.trim(), settings.performanceSpeed])
+    ? JSON.stringify(['direct', prompt.trim(), orientation.trim(), settings.performanceSpeed, relightPass])
     : activeScene ? compositionKey(activeScene) : '';
   const pendingCount = images.filter(item => item.compositionKey !== currentKey || item.status !== 'completed').length;
   const cutoutInputRef = useRef<HTMLInputElement>(null);
@@ -174,34 +170,24 @@ const App: React.FC = () => {
     }
   };
 
-  const handleLoadSampleFurniture = async () => {
+  const [loadingTestPhotos, setLoadingTestPhotos] = useState(false);
+  const addTestPhotos = async () => {
+    setLoadingTestPhotos(true);
     try {
-      const items: ImageItem[] = await Promise.all(
-        SAMPLE_FURNITURE_URLS.map(async (sample) => {
-          const res = await fetch(sample.url);
-          const blob = await res.blob();
-          const file = new File([blob], sample.name, { type: 'image/jpeg' });
-          const previewUrl = URL.createObjectURL(file);
-          
-          return {
-            id: Math.random().toString(36).substring(7),
-            file,
-            previewUrl,
-            resultUrl: null,
-            aspectRatio: '1:1' as const,
-            status: 'idle' as const
-          };
-        })
-      );
-
-      setImages(prev => [...prev, ...items]);
-      if (!activeId && items.length > 0) {
-        setActiveId(items[0].id);
-      }
-    } catch (err) {
-      console.error("Failed to load sample furniture:", err);
+      await addFiles(await loadTestPhotos());
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'The test photos could not be loaded.');
+    } finally {
+      setLoadingTestPhotos(false);
     }
   };
+  // Open with the four test photos, so a test run is one click. Once per page load.
+  const testPhotosRequested = useRef(false);
+  useEffect(() => {
+    if (testPhotosRequested.current || !openWithTestPhotos) return;
+    testPhotosRequested.current = true;
+    void addTestPhotos();
+  }, []);
 
   // Send the real photo file whenever possible: no resizing or re-compression before the model sees it.
   const prepareSource = (item: ImageItem) => {
@@ -224,6 +210,9 @@ const App: React.FC = () => {
   // 1 Cutout (real furniture, in the browser)  2 Background (Nano Banana, one request)
   // 3 Colour cast  4 Edges and shadows  5 Batch colour  (all in the browser, re-rendered on any change)
   const canLock = insertionMode === 'nano' && engine !== 'current' && !orientation.trim();
+  const engineNames = { original: 'Nano Banana Pro', current: 'Previous', hybrid: 'Nano Banana 2.1' };
+  // Nano Banana methods build the shared scene from one of the real photos.
+  const sceneFirst = insertionMode === 'nano' && engine !== 'current';
 
   const gradeFor = (id: string) => {
     const refId = gradeRefRef.current;
@@ -232,37 +221,39 @@ const App: React.FC = () => {
     return reference ? { reference, strength: gradeStrengthRef.current } : null;
   };
 
-  const renderPhotoStages = async (item: ImageItem,
-    base: Pick<PhotoStages, 'backgroundUrl' | 'modelUrl' | 'setting' | 'keepGround' | 'score' | 'alignment' | 'rawUrl'>, stageSettings: StageSettings,
-  ): Promise<PhotoStages> => {
+  type StageBase = Omit<PhotoStages, 'settings' | 'cutoutUrl' | 'colourUrl' | 'edgesUrl' | 'finalUrl' | 'stats' | 'cutoutBox'>;
+  const renderPhotoStages = async (item: ImageItem, base: StageBase, stageSettings: StageSettings): Promise<PhotoStages> => {
     const analysis = await analysePhoto(item.file, item.previewUrl, base.keepGround);
     const rendered = await renderStages(analysis, base.backgroundUrl, base.modelUrl, stageSettings, gradeFor(item.id));
     return { ...base, settings: stageSettings, ...rendered };
   };
 
+  const ATTEMPTS = 3;
   const lockedPhoto = async (item: ImageItem, setting: string, onModel: (model: string) => void,
-    stageSettings: StageSettings = stageDefaults, keepGround = keepRealGround,
+    stageSettings: StageSettings = stageDefaults, keepGround = keepRealGround, sceneImage?: string,
   ): Promise<{ resultUrl: string; stages?: PhotoStages; rejected: RejectedAttempt[] }> => {
-    // Stage 1 (the cutout) runs in the browser while Nano Banana works on stage 2.
-    const analysisPending = analysePhoto(item.file, item.previewUrl, keepGround);
-    analysisPending.catch(() => undefined);
-    const source = keepGround ? makeFillSource(await analysisPending) : await prepareSource(item);
+    // Stage 1, the cutout, runs in the browser. Stage 2 needs it: the mask is made from it.
+    let analysis: Awaited<ReturnType<typeof analysePhoto>> | null = null;
+    try {
+      analysis = await analysePhoto(item.file, item.previewUrl, keepGround);
+    } catch (error) {
+      console.error('Furniture cutout failed; asking for the background without a mask.', error);
+    }
+    if (!analysis) {
+      // Without a cutout there is no mask and no stages; the model's own result is still usable.
+      const source = await prepareSource(item);
+      const generated = await generateEmptyScene(setting, settings.performanceSpeed, undefined,
+        { source, aspectRatio: item.aspectRatio, refreshGround: true }, engine, onModel);
+      return { resultUrl: generated, rejected: [] };
+    }
     const request = keepGround
-      ? { source, aspectRatio: item.aspectRatio, fill: true }
-      : { source, aspectRatio: item.aspectRatio, refreshGround: true };
+      ? { source: makeFillSource(analysis), aspectRatio: item.aspectRatio, fill: true }
+      : { source: await prepareSource(item), aspectRatio: item.aspectRatio, mask: makeEditMask(analysis, 'background'), sceneImage };
     const rejected: RejectedAttempt[] = [];
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
       const generated = await generateEmptyScene(setting, settings.performanceSpeed, undefined, request, engine, onModel);
-      let analysis;
-      try {
-        analysis = await analysisPending;
-      } catch (error) {
-        // Without a cutout there are no stages; the model's own result is still usable.
-        console.error('Furniture cutout failed; using the model result as is.', error);
-        return { resultUrl: generated, rejected };
-      }
-      // Nano Banana sometimes zooms out or shifts the frame, most often when furniture touches the edge.
-      // Measure that over the furniture and undo it, keeping the photo's own crop.
+      // The mask holds the furniture, but the model can still zoom or shift slightly. Measure that over the
+      // furniture and undo it, keeping the photo's own crop; reject a changed angle or layout.
       const aligned = await alignModel(analysis, generated);
       const { scale, shiftX, shiftY, score } = aligned.alignment;
       if (score < ALIGN_THRESHOLD) {
@@ -271,20 +262,45 @@ const App: React.FC = () => {
         continue;
       }
       const background = keepGround ? await compositeLocked(analysis, aligned.url, true, false) : null;
+      const backgroundUrl = background ? background.dataUrl : aligned.url;
+
+      // Relight pass: the real furniture on the new background, relit by Nano Banana inside a furniture mask.
+      // Stage 3 copies only the smooth light from it onto the real furniture.
+      let modelUrl = aligned.url;
+      let relightUrl: string | undefined;
+      let relightScore: number | undefined;
+      if (relightPass && !keepGround) {
+        try {
+          const composite = await compositeFurniture(analysis, backgroundUrl);
+          const relit = await generateEmptyScene(setting, settings.performanceSpeed, undefined, {
+            source: composite.dataUrl, aspectRatio: item.aspectRatio, relight: true,
+            mask: makeEditMask(analysis, 'furniture', composite.width),
+          }, engine);
+          const relitAligned = await alignModel(analysis, relit);
+          relightUrl = relitAligned.url;
+          relightScore = relitAligned.alignment.score;
+          if (relightScore >= ALIGN_THRESHOLD) modelUrl = relitAligned.url;
+        } catch (error) {
+          // Stage 3 then has only stage 2's light; the photo still finishes.
+          console.error('The relight pass failed; continuing without it.', error);
+        }
+      }
+
       // The first finished photo becomes the batch colour reference unless one is chosen.
       if (!gradeRefRef.current || !imagesRef.current.some(img => img.id === gradeRefRef.current)) {
         gradeRefRef.current = item.id;
         setGradeRefId(item.id);
       }
       const stages = await renderPhotoStages(item, {
-        backgroundUrl: background ? background.dataUrl : aligned.url, modelUrl: aligned.url, setting, keepGround, score,
+        backgroundUrl, modelUrl, setting, keepGround, score,
         alignment: { scale, shiftX, shiftY }, rawUrl: aligned.adjusted ? generated : undefined,
+        masked: !keepGround, sceneShared: !!sceneImage && !keepGround, relightUrl, relightScore,
       }, stageSettings);
       return { resultUrl: stages.finalUrl, stages, rejected };
     }
     const best = Math.max(...rejected.map(r => r.score));
     throw new RejectedAttemptsError(
-      `Nano Banana changed the angle or layout instead of only the background, twice (best match ${best.toFixed(2)}, needs ${ALIGN_THRESHOLD}). The rejected attempts are shown above the photo. Try this photo again.`,
+      `Nano Banana changed the angle or layout ${ATTEMPTS} times (best match ${best.toFixed(2)}, needs ${ALIGN_THRESHOLD}). The rejected attempts are shown above the photo. Try this photo again, or switch to Nano Banana 2.1 if Pro is selected.`,
       rejected);
   };
 
@@ -294,10 +310,9 @@ const App: React.FC = () => {
     if (!item?.stages) return;
     const version = (restageVersions.current.get(id) ?? 0) + 1;
     restageVersions.current.set(id, version);
-    const { backgroundUrl, modelUrl, setting, keepGround, score, alignment, rawUrl } = item.stages;
+    const { settings: current, cutoutUrl, colourUrl, edgesUrl, finalUrl, stats, cutoutBox, ...base } = item.stages;
     try {
-      const stages = await renderPhotoStages(item, { backgroundUrl, modelUrl, setting, keepGround, score, alignment, rawUrl },
-        stageSettings ?? item.stages.settings);
+      const stages = await renderPhotoStages(item, base, stageSettings ?? current);
       if (restageVersions.current.get(id) !== version) return;
       setImages(prev => prev.map(img => img.id === id && img.stages ? { ...img, stages, resultUrl: stages.finalUrl } : img));
       // Keep imagesRef current for a following re-render in the same loop (e.g. after the reference).
@@ -352,6 +367,18 @@ const App: React.FC = () => {
     void restageAll(stageSettings);
   };
 
+  // The scene photo, sent with every other photo when "Show Nano Banana the scene photo" is on.
+  const scenePhotos = useRef(new Map<string, Promise<string>>());
+  const sceneImageFor = async (scene: ReferenceScene | null, item: ImageItem) => {
+    if (!scene?.sourceItemId || !shareScenePhoto || item.id === scene.sourceItemId) return undefined;
+    let pending = scenePhotos.current.get(scene.id);
+    if (!pending) {
+      pending = resizeImageToMax(scene.previewUrl, 1536, 0.92);
+      scenePhotos.current.set(scene.id, pending);
+    }
+    return pending;
+  };
+
   /** Stage 2 again for one photo: a new Nano Banana request, keeping that photo's stage settings. */
   const regenerateBackground = async (id: string) => {
     const item = imagesRef.current.find(img => img.id === id);
@@ -363,7 +390,8 @@ const App: React.FC = () => {
     const started = performance.now();
     try {
       let model = '';
-      const out = await lockedPhoto(item, item.stages.setting, value => { model = value; }, item.stages.settings, item.stages.keepGround);
+      const out = await lockedPhoto(item, item.stages.setting, value => { model = value; }, item.stages.settings, item.stages.keepGround,
+        await sceneImageFor(activeScene, item));
       setImages(prev => prev.map(img => img.id === id ? {
         ...img, status: 'completed', model, resultUrl: out.resultUrl, stages: out.stages, rejected: out.rejected, seoKeywords: '',
         processingTimeMs: performance.now() - started,
@@ -385,8 +413,8 @@ const App: React.FC = () => {
 
   // The February method: the shared scene is a finished photo. The selected product photo is edited into
   // the described setting, and that result becomes the location every other photo is matched to.
-  const buildSceneFromPhoto = async (description: string) => {
-    const item = images.find(img => img.id === activeId) ?? images[0];
+  const buildSceneFromPhoto = async (description: string, chosen?: ImageItem) => {
+    const item = chosen ?? images.find(img => img.id === activeId) ?? images[0];
     if (!item) throw new Error('Add a furniture photo first. The scene is built from your real photo so it keeps its camera, light and focus.');
     const index = images.findIndex(img => img.id === item.id);
     const started = performance.now();
@@ -408,9 +436,9 @@ const App: React.FC = () => {
       // Show the first photo straight away, then describe its location for the rest of the batch.
       setImages(prev => prev.map(img => img.id === item.id ? { ...img, status: 'completed', model, resultUrl: result, stages, rejected } : img));
       firstDone = true;
-      // Share the place as words, not as a picture: an image reference gets pasted behind every photo
-      // unchanged, while a description lets each photo get a background built for its own camera.
-      const sceneText = await describeScene(result);
+      // With "Show Nano Banana the scene photo" on, the scene photo itself is sent (the mask stops it being
+      // pasted in as a backdrop). Otherwise the place is shared as words.
+      const sceneText = shareScenePhoto && stages ? undefined : await describeScene(result);
       const scene: ReferenceScene = {
         id: crypto.randomUUID(),
         title: 'Scene from ' + item.file.name.replace(/\.[^.]+$/, ''),
@@ -471,7 +499,21 @@ const App: React.FC = () => {
         await buildScene();
         return;
       }
-      const scene = activeScene;
+      let scene = activeScene;
+      // One click: with no scene yet, create it from the selected photo first, then do the rest.
+      if (!scene && sceneFirst && prompt.trim() && items.length) {
+        const first = items.find(item => item.id === activeId) ?? items[0];
+        setProgress('Creating the scene from ' + first.file.name + '…');
+        scene = await buildSceneFromPhoto(prompt.trim(), first);
+        items = items.filter(item => item.id !== first.id);
+        setProgress('Placing the furniture in the scene…');
+      }
+      // Shared as words: describe the scene photo once, if that has not been done.
+      if (scene?.sourceItemId && !shareScenePhoto && !scene.sceneText) {
+        setProgress('Describing the scene…');
+        scene = { ...scene, sceneText: await describeScene(scene.previewUrl) };
+        setActiveScene(scene);
+      }
       const sceneSource = !scene ? '' : scene.base64 || (scene.file ? await fileToBase64(scene.file) : await urlToBase64(scene.previewUrl));
       let preparedReference: Promise<string> | undefined;
       const getReference = () => {
@@ -482,7 +524,7 @@ const App: React.FC = () => {
           : resizeImageToMax(sceneSource, settings.performanceSpeed === 'turbo' ? 1024 : 2048, 0.95);
         return preparedReference;
       };
-      const key = currentKey;
+      const key = scene ? compositionKey(scene) : currentKey;
 
       const processItem = async (item: ImageItem) => {
         const started = performance.now();
@@ -497,12 +539,13 @@ const App: React.FC = () => {
           let stages: PhotoStages | undefined;
           let rejected: RejectedAttempt[] | undefined;
           let model = '';
-          if (insertionMode === 'nano' && canLock && !inspired && (!scene || scene.sceneText)) {
-            const setting = scene?.sceneText
-              ? scene.sceneText + (prompt.trim() && prompt.trim() !== scene.description ? '\nAlso: ' + prompt.trim() : '')
-              : prompt.trim();
+          if (insertionMode === 'nano' && canLock && !inspired && (!scene || scene.sceneText || scene.sourceItemId)) {
+            const sceneImage = await sceneImageFor(scene, item);
+            const setting = sceneImage || !scene?.sceneText
+              ? prompt.trim() || scene?.description || ''
+              : scene.sceneText + (prompt.trim() && prompt.trim() !== scene.description ? '\nAlso: ' + prompt.trim() : '');
             ({ resultUrl, stages, rejected } = await lockedPhoto(item, setting, value => { model = value; },
-              item.stages?.settings ?? stageDefaults));
+              item.stages?.settings ?? stageDefaults, keepRealGround, sceneImage));
           } else if (insertionMode === 'nano') {
             const [reference, source] = await Promise.all([
               scene && !scene.sceneText ? getReference() : undefined,
@@ -682,7 +725,7 @@ const App: React.FC = () => {
         for (const view of stageList(item).slice(1)) {
           if (view.url.startsWith('data:')) add(`${dir}/${view.file.slice(baseName(item).length + 1)}.${dataUrlExtension(view.url)}`, dataUrlBytes(view.url));
         }
-        if (item.stages && item.stages.modelUrl !== item.stages.backgroundUrl && item.stages.modelUrl.startsWith('data:')) {
+        if (item.stages?.keepGround && item.stages.modelUrl !== item.stages.backgroundUrl && item.stages.modelUrl.startsWith('data:')) {
           add(`${dir}/2b-nano-banana-lined-up.${dataUrlExtension(item.stages.modelUrl)}`, dataUrlBytes(item.stages.modelUrl));
         }
         photos.push({
@@ -704,6 +747,11 @@ const App: React.FC = () => {
             match: Math.round(r.score * 1000) / 1000, zoom: Math.round(r.scale * 1000) / 1000,
             shiftRight: Math.round(r.shiftX * 1000) / 1000, shiftDown: Math.round(r.shiftY * 1000) / 1000,
           })),
+          maskedEdit: item.stages?.masked,
+          scenePhotoSent: item.stages?.sceneShared,
+          relightPass: item.stages && (item.stages.relightUrl
+            ? { match: Math.round((item.stages.relightScore ?? 0) * 1000) / 1000, usedForStage3: (item.stages.relightScore ?? 0) >= ALIGN_THRESHOLD }
+            : 'not run'),
           stageSettings: item.stages?.settings,
           keepRealGround: item.stages?.keepGround,
           colourReference: item.id === gradeRefId,
@@ -717,7 +765,8 @@ const App: React.FC = () => {
       const manifest = {
         app: { version: APP_VERSION, commit: APP_COMMIT, built: APP_BUILT },
         created: stamp.toISOString(),
-        engine, insertionMode, quality: settings.performanceSpeed, keepRealGround, furnitureAngle: orientation.trim() || undefined,
+        engine, backgroundModel: engineNames[engine], insertionMode, quality: settings.performanceSpeed, keepRealGround,
+        shareScenePhoto, relightPass, furnitureAngle: orientation.trim() || undefined,
         sceneDescription: prompt.trim(),
         scene: activeScene ? { title: activeScene.title, model: activeScene.model, sourcePhoto: images.find(i => i.id === activeScene.sourceItemId)?.file.name } : undefined,
         batchColour: { reference: images.find(i => i.id === gradeRefId)?.file.name, strength: gradeStrength },
@@ -730,7 +779,8 @@ const App: React.FC = () => {
         'One folder per photo:',
         '  0-original          the photo as uploaded',
         '  1-cutout            the real furniture, exactly as photographed',
-        '  2-background        what the furniture is placed on (Nano Banana: garden, ground, shadows)',
+        '  2-background        what the furniture is placed on (Nano Banana masked edit: garden, ground, shadows)',
+        '  2c-relight-pass     Nano Banana relighting the real furniture on that background; stage 3 copies its light',
         '  2a-nano-banana-raw  Nano Banana\'s image as returned, when it zoomed or shifted and had to be lined up',
         '  2b-nano-banana-lined-up  Nano Banana\'s image lined up, when it differs from 2 (keep-real-ground mode)',
         '  x-rejected-attempt  results that could not be lined up (changed angle or layout), with their match in manifest.json',
@@ -740,7 +790,8 @@ const App: React.FC = () => {
         '  result              photos made without stages (Previous engine, angle change or location photo)',
         '',
         'manifest.json lists the settings, model, timing and line-up match for every photo.',
-        'scene/ holds the shared scene photo and the description sent with every other photo.',
+        'scene/ holds the shared scene photo (sent with every other photo when shareScenePhoto is true)',
+        'and, when it is shared as words instead, the description sent with every other photo.',
       ].join('\n')));
       const zip = createZip(entries, stamp);
       const url = URL.createObjectURL(new Blob([zip.buffer as ArrayBuffer], { type: 'application/zip' }));
@@ -763,14 +814,13 @@ const App: React.FC = () => {
   const isStale = (item: ImageItem) => !!item.resultUrl && item.compositionKey !== currentKey;
   const activeStale = !!activeImage && isStale(activeImage);
   const sceneSourceId = insertionMode === 'nano' ? activeScene?.sourceItemId : undefined;
-  const sceneFirst = insertionMode === 'nano' && engine !== 'current';
   const doneCount = images.filter(item => item.resultUrl && !isStale(item)).length;
-  const primaryLabel = direct ? 'Create photo from description'
+  const primaryLabel = direct && sceneFirst ? 'Create the scene from this photo'
+    : direct ? 'Create photo from description'
     : activeImage?.id === sceneSourceId ? 'Recreate scene from this photo'
     : activeImage?.resultUrl ? 'Generate this photo again' : 'Generate this photo';
   const runPrimary = () => activeImage && (activeImage.id === sceneSourceId
     ? runSceneAction([], true) : runSceneAction([activeImage]));
-  const engineNames = { original: 'Original (Pro)', current: 'Previous', hybrid: 'Faster (Nano Banana 2.1)' };
 
   return (
     <div className="flex h-screen flex-col bg-neutral-900 text-neutral-100">
@@ -807,7 +857,8 @@ const App: React.FC = () => {
           onRemove={removeImage}
           onAdd={() => fileInputRef.current?.click()}
           onClear={clearQueue}
-          onLoadSamples={handleLoadSampleFurniture}
+          onLoadSamples={() => void addTestPhotos()}
+          loadingSamples={loadingTestPhotos}
           onDropFiles={files => void addFiles(files)}
           isStale={isStale}
         />
@@ -849,7 +900,7 @@ const App: React.FC = () => {
                 );
               })}
               {!activeImage.stages && (
-                <p className="text-xs text-neutral-500">No stages for this photo: they are made by the Original and Faster engines when no furniture angle or location photo is used.</p>
+                <p className="text-xs text-neutral-500">No stages for this photo: they are made by the Nano Banana 2.1 and Pro methods when no furniture angle or location photo is used.</p>
               )}
             </>
           )}
@@ -868,7 +919,7 @@ const App: React.FC = () => {
               }}>
                 <Field label="Describe the setting"
                   hint={!activeScene && insertionMode === 'nano' && (sceneFirst
-                    ? 'Select your widest photo, then create the scene. Only the background of that real photo is replaced, and its garden is then described to every other photo so each gets it from its own angle.'
+                    ? 'The selected photo is made first and becomes the scene. Every other photo is then given that garden from its own angle.'
                     : 'Generate a scene, or choose a location photo below. Furniture is then placed into it.')}>
                   <textarea id="scene-description" value={prompt} onChange={event => setPrompt(event.target.value)}
                     disabled={busy} rows={4} className={inputClass}
@@ -892,12 +943,17 @@ const App: React.FC = () => {
                   </figcaption>
                 </figure>
               )}
-              {activeScene && insertionMode === 'nano' && (
+              {sceneFirst && (
+                <Toggle checked={shareScenePhoto} disabled={busy} onChange={setShareScenePhoto}
+                  label="Show Nano Banana the scene photo"
+                  description="Each photo is asked to recreate the scene photo's garden from its own angle. Off: a written description of the garden is sent instead." />
+              )}
+              {activeScene && insertionMode === 'nano' && !sceneFirst && (
                 <Toggle checked={inspired} disabled={busy} onChange={setUseInspiration}
                   label="Use this scene only as inspiration"
                   description="Each photo gets a fresh view in the same spirit, instead of this exact garden." />
               )}
-              {activeScene?.sceneText && !inspired && (
+              {activeScene?.sceneText && !inspired && !(sceneFirst && shareScenePhoto) && (
                 <Field label="Garden description sent with every photo"
                   hint="Written from the scene photo. Edit it to change what every other photo gets.">
                   <textarea value={activeScene.sceneText} rows={7} disabled={busy} className={`${inputClass} text-xs leading-relaxed`}
@@ -923,8 +979,8 @@ const App: React.FC = () => {
               <Field label="Method">
                 <select value={insertionMode === 'cutout' ? 'cutout' : engine} disabled={busy} className={inputClass}
                   onChange={event => switchMethod(event.target.value as Engine | 'cutout')}>
-                  <option value="original">Original: Nano Banana Pro (recommended)</option>
-                  <option value="hybrid">Faster: same method on Nano Banana 2.1</option>
+                  <option value="hybrid">Nano Banana 2.1 with a mask (recommended)</option>
+                  <option value="original">Nano Banana Pro with a mask</option>
                   <option value="current">Previous: detailed instructions with a review pass</option>
                   <option value="cutout">Exact cutout on a generated background</option>
                 </select>
@@ -943,6 +999,11 @@ const App: React.FC = () => {
                   <input value={orientation} onChange={event => setOrientation(event.target.value)}
                     disabled={busy} maxLength={500} placeholder="For example: seen slightly more from the left" className={inputClass} />
                 </Field>
+              )}
+              {sceneFirst && (
+                <Toggle checked={relightPass} disabled={busy || keepRealGround} onChange={setRelightPass}
+                  label="Relight the furniture for the garden"
+                  description="One extra, quicker request per photo. Nano Banana relights your real furniture on the new background, and stage 3 copies only that light onto it." />
               )}
               {sceneFirst && (
                 <Toggle checked={keepRealGround} disabled={busy} onChange={setKeepRealGround}
@@ -986,6 +1047,20 @@ const App: React.FC = () => {
               </Section>
             )}
 
+            <Section title="Testing" defaultOpen={false}>
+              <Toggle checked={openWithTestPhotos} onChange={setOpenWithTestPhotos}
+                label="Open with the four test photos"
+                description="Loads the Adirondack set photos each time the app opens, with the walled cottage garden description." />
+              <div className="flex flex-wrap gap-2">
+                <Button disabled={busy || loadingTestPhotos} onClick={() => void addTestPhotos()}>
+                  {loadingTestPhotos ? 'Loading…' : 'Add the test photos'}
+                </Button>
+                <Button disabled={busy || prompt === DEFAULT_SCENE_DESCRIPTION} onClick={() => setPrompt(DEFAULT_SCENE_DESCRIPTION)}>
+                  Use the test description
+                </Button>
+              </div>
+            </Section>
+
             <Section title="Export" defaultOpen={false}>
               <Toggle checked={saveFullSize} onChange={setSaveFullSize} label="Full size" description="The finished image at full resolution." />
               <Toggle checked={saveWebSize} onChange={setSaveWebSize} label="Web size" description="1920 pixels on the long edge, high-quality WebP." />
@@ -1005,12 +1080,16 @@ const App: React.FC = () => {
           <div className="shrink-0 space-y-2 border-t border-neutral-800 bg-neutral-900 px-5 py-4">
             <Button variant="primary" className="w-full py-3" disabled={!currentKey || pendingCount === 0 || busy}
               onClick={handleBulkGenerate}>
-              {busy ? 'Working…' : `${direct ? 'Create individual photos' : 'Place furniture in the scene'} (${pendingCount})`}
+              {busy ? 'Working…'
+                : sceneFirst && !activeScene && direct ? `Go: create the scene, then the rest (${pendingCount})`
+                : `${direct ? 'Create individual photos' : 'Place furniture in the scene'} (${pendingCount})`}
             </Button>
             <p className="text-xs text-neutral-400">
               {busy ? (progress || 'Working…')
                 : !currentKey ? (sceneFirst ? 'Describe a setting and create the scene first, or describe a setting to create individual photos.' : 'Choose or generate a scene first.')
                 : pendingCount === 0 ? 'Every photo is up to date with these settings.'
+                : sceneFirst && !activeScene && direct
+                  ? `The selected photo${activeImage ? ` (${activeImage.file.name})` : ''} becomes the scene, then the other ${Math.max(0, pendingCount - 1)} follow, three at a time.`
                 : `${pendingCount} photo${pendingCount === 1 ? '' : 's'} to do. Three run at a time.`}
             </p>
           </div>

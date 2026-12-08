@@ -91,3 +91,43 @@ export function correlation(a: ArrayLike<number>, b: ArrayLike<number>, mask: Ar
 
 /** The model is told not to touch the kept pixels; below this it has moved or re-framed the photo. */
 export const ALIGNMENT_THRESHOLD = 0.6;
+
+/**
+ * Grows a 0/1 mask by `radius` pixels in every direction (a square max filter, done as two 1-D passes).
+ * A negative radius shrinks it instead.
+ */
+export function growMask(mask: Uint8Array, width: number, height: number, radius: number) {
+  if (radius === 0) return mask.slice();
+  const shrink = radius < 0;
+  const r = Math.abs(radius);
+  const src = shrink ? mask.map(v => (v ? 0 : 1)) : mask;
+  const across = new Uint8Array(mask.length);
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    // Distance to the most recent set pixel on the left, then fill within r on both sides.
+    let last = -Infinity;
+    for (let x = 0; x < width; x++) {
+      if (src[row + x]) last = x;
+      if (x - last <= r) across[row + x] = 1;
+    }
+    last = Infinity;
+    for (let x = width - 1; x >= 0; x--) {
+      if (src[row + x]) last = x;
+      if (last - x <= r) across[row + x] = 1;
+    }
+  }
+  const out = new Uint8Array(mask.length);
+  for (let x = 0; x < width; x++) {
+    let last = -Infinity;
+    for (let y = 0; y < height; y++) {
+      if (across[y * width + x]) last = y;
+      if (y - last <= r) out[y * width + x] = 1;
+    }
+    last = Infinity;
+    for (let y = height - 1; y >= 0; y--) {
+      if (across[y * width + x]) last = y;
+      if (last - y <= r) out[y * width + x] = 1;
+    }
+  }
+  return shrink ? out.map(v => (v ? 0 : 1)) : out;
+}

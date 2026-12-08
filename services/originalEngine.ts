@@ -99,6 +99,54 @@ export function originalBrief(description: string, reference?: {
 }
 
 /*
+ * Masked edits (Nano Banana 2.1). Without a mask, Nano Banana (Pro above all) re-composes the photo the
+ * way an art director would: with close-up, cropped furniture it pulled the camera back to show the whole
+ * set, and those results could not be lined up. A mask says which pixels it may paint, so the furniture,
+ * framing and camera are held by the image itself, not only by the wording.
+ *
+ * Part order follows Google's pattern for mask edits: brief, photo, mask sentence, mask.
+ */
+export const MASK_SENTENCE = 'Apply the edit only inside the white region of the following mask.';
+
+export type BriefPart = { text: string } | { image: string };
+
+export function maskedParts(setting: string, product: FurnitureInsertion): BriefPart[] {
+  if (!product.mask) throw new Error('A masked edit needs a mask.');
+  if (product.relight) {
+    return [
+      { text: [
+        'Relight the furniture in this photograph so it looks photographed in this garden, in this light.',
+        'Change only how the light falls on the furniture: the colour of the daylight, soft shade where nearby plants and walls block the sun, its highlights, and a faint green bounce from the lawn on its lower surfaces.',
+        'Keep the furniture\'s shape, position, size, slats, joints, grain and the wood\'s own colour, and keep the framing exactly the same.',
+      ].join('\n') },
+      { image: product.source },
+      { text: MASK_SENTENCE },
+      { image: product.mask },
+    ];
+  }
+  const parts: BriefPart[] = [
+    { text: [
+      `Replace the background of this photograph of garden furniture with this setting: ${setting.trim() || 'a well-kept English garden'}`,
+      'The furniture is real and stays exactly as photographed. Keep the camera exactly as it is: the same framing, zoom, viewpoint, height and angle. Furniture cut off by the edge of the photo stays cut off in the same place.',
+      'Recreate the ground under and around the furniture as a well-kept version of the same kind of surface (for a lawn: healthy, evenly mown grass with natural texture), continuing the photograph\'s own ground plane and perspective, with soft contact shadows under every foot and the furniture\'s shadows falling the same way as in the photograph.',
+      'Build everything behind the furniture for this camera\'s own position, height and angle: a view looking down shows mostly ground, a lower view shows more of the garden behind. Show the new setting through the gaps between the slats.',
+      'Match the photograph\'s light direction, focus and background blur, grain and contrast, so the result reads as one untouched frame from the same camera.',
+      'Add no furniture, people or props.',
+    ].join('\n') },
+    { image: product.source },
+    { text: MASK_SENTENCE + ' The black region is the real furniture: leave it exactly as it is.' },
+    { image: product.mask },
+  ];
+  if (product.sceneImage) {
+    parts.push(
+      { text: 'The next image is the garden this set of photos is taken in. Recreate this garden around the furniture: the same walls, planting, flower colours, lawn and light, seen from this photograph\'s own camera position and angle. Do not copy its framing or its furniture.' },
+      { image: product.sceneImage },
+    );
+  }
+  return parts;
+}
+
+/*
  * Sharing a location across a batch. Sending the first finished photo (or an empty version of it) as an
  * image made the model paste that same backdrop behind every photo, whatever its camera angle. A
  * written description of the place lets each photo get its own background, built for its own

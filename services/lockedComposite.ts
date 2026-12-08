@@ -9,7 +9,7 @@
  * 4. Reject a result whose kept area no longer lines up with the photo (the model moved the camera).
  */
 import { prepareOriginalFrame, configureRuntime } from './furnitureCompositor';
-import { buildKeep, correlation, ALIGNMENT_THRESHOLD, GROUND_LABELS, FURNITURE_LABELS } from './maskLogic';
+import { buildKeep, correlation, growMask, ALIGNMENT_THRESHOLD, GROUND_LABELS, FURNITURE_LABELS } from './maskLogic';
 import { edgeStrength, findAlignment, type Level } from './registration';
 
 const WORK_SIZE = 1024;
@@ -136,6 +136,48 @@ export function makeFillSource(analysis: PhotoAnalysis) {
   return out.canvas.toDataURL('image/jpeg', 0.95);
 }
 
+/**
+ * Black and white mask for Nano Banana's masked edit, `width` pixels wide with the photo's proportions.
+ * paint 'background': white everywhere but the furniture. The furniture is pulled in by a pixel or two so
+ *   the new ground runs right up to it (the real furniture goes back on top afterwards).
+ * paint 'furniture': white on the furniture, grown by a few pixels so its edges are relit too.
+ */
+export function makeEditMask(analysis: PhotoAnalysis, paint: 'background' | 'furniture', width?: number) {
+  const { image, frame } = analysis;
+  const w = Math.round(width ?? Math.min(image.naturalWidth, SEND_SIZE * image.naturalWidth / Math.max(image.naturalWidth, image.naturalHeight)));
+  const h = Math.max(1, Math.round(w * image.naturalHeight / image.naturalWidth));
+  const layer = canvasContext(w, h);
+  const fs = w / frame.width;
+  layer.context.drawImage(frame.canvas, frame.left * fs, frame.top * fs, frame.canvas.width * fs, frame.canvas.height * fs);
+  const alpha = layer.context.getImageData(0, 0, w, h).data;
+  let furniture = new Uint8Array(w * h);
+  for (let i = 0; i < furniture.length; i++) furniture[i] = alpha[i * 4 + 3] > 127 ? 1 : 0;
+  const step = Math.max(1, Math.round(w / 1000));
+  furniture = growMask(furniture, w, h, paint === 'background' ? -step : 3 * step);
+  const out = canvasContext(w, h);
+  const pixels = out.context.createImageData(w, h);
+  for (let i = 0; i < furniture.length; i++) {
+    const white = paint === 'background' ? !furniture[i] : !!furniture[i];
+    const v = white ? 255 : 0;
+    pixels.data[i * 4] = v; pixels.data[i * 4 + 1] = v; pixels.data[i * 4 + 2] = v; pixels.data[i * 4 + 3] = 255;
+  }
+  out.context.putImageData(pixels, 0, 0);
+  return out.canvas.toDataURL('image/png');
+}
+
+/** The real furniture (stage 1 cutout) on a lined-up background, at the background's size. For the relight pass. */
+export async function compositeFurniture(analysis: PhotoAnalysis, backgroundUrl: string) {
+  const background = await loadImage(backgroundUrl);
+  const { frame } = analysis;
+  const width = background.naturalWidth;
+  const height = background.naturalHeight;
+  const out = canvasContext(width, height);
+  out.context.drawImage(background, 0, 0);
+  const fs = width / frame.width;
+  out.context.drawImage(frame.canvas, frame.left * fs, frame.top * fs, frame.canvas.width * fs, frame.canvas.height * fs);
+  return { dataUrl: out.canvas.toDataURL('image/jpeg', 0.95), width };
+}
+
 function greyscale(source: CanvasImageSource, sw: number, sh: number, width: number, height: number) {
   const { context } = canvasContext(width, height);
   const cover = Math.max(width / sw, height / sh);
@@ -238,17 +280,17 @@ export async function alignModel(analysis: PhotoAnalysis, generatedUrl: string) 
     const photo = greyAt(image, image.naturalWidth, image.naturalHeight, width, false);
     const model = greyAt(generated, generated.naturalWidth, generated.naturalHeight, width, true);
     const height = photo.height;
-    // Furniture mask at this size, widened by two pixels so its outline is compared too.
+    // Furniture mask at this size, pulled in by a pixel at the finer levels. The background is replaced, so
+    // pixels on the outline (whose edge strength depends on what is behind) say little about the furniture.
     const mask = canvasContext(width, height);
     mask.context.drawImage(maskCanvas(analysis.width, analysis.height, analysis.keep), 0, 0, width, height);
     const alpha = mask.context.getImageData(0, 0, width, height).data;
-    const inside = new Uint8Array(width * height);
-    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
-      if (alpha[(y * width + x) * 4 + 3] < 100) continue;
-      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
-        const xx = x + dx, yy = y + dy;
-        if (xx >= 0 && yy >= 0 && xx < width && yy < height) inside[yy * width + xx] = 1;
-      }
+    let inside = new Uint8Array(width * height);
+    for (let i = 0; i < inside.length; i++) inside[i] = alpha[i * 4 + 3] >= 100 ? 1 : 0;
+    if (width >= 128) {
+      const inner = growMask(inside, width, height, -1);
+      // Thin furniture: keep the full mask rather than too few points to compare.
+      if (inner.reduce((a, b) => a + b, 0) >= 0.35 * inside.reduce((a, b) => a + b, 0)) inside = inner;
     }
     const points: number[] = [];
     for (let i = 0; i < inside.length; i++) if (inside[i]) points.push(i);

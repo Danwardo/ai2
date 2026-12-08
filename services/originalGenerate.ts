@@ -1,6 +1,6 @@
 import type { GoogleGenAI } from '@google/genai';
 import type { FurnitureInsertion } from '../types.ts';
-import { originalBrief } from './originalEngine.ts';
+import { originalBrief, maskedParts } from './originalEngine.ts';
 import { finalImage } from './modelResponse.ts';
 import { sceneDescriptionInstruction } from './originalEngine.ts';
 
@@ -31,10 +31,15 @@ export function parseDataUrl(dataUrl: string): { data: string; mimeType: string 
 export async function generateOriginal(client: GoogleGenAI, request: OriginalRequest) {
   const { engine, description, imageSize, aspectRatio, reference, furniture } = request;
   const inputs = [furniture?.source, reference?.source].filter((x): x is string => typeof x === 'string');
-  const { text, systemInstruction } = originalBrief(description, reference, furniture);
+  // A masked edit sends text and images interleaved, in the order the mask pattern needs.
+  const masked = furniture?.mask ? maskedParts(description, furniture) : null;
+  const { text, systemInstruction } = masked ? { text: '', systemInstruction: undefined } : originalBrief(description, reference, furniture);
+  const parts = masked
+    ? masked.map(part => 'image' in part ? { inlineData: parseDataUrl(part.image) } : { text: part.text })
+    : [...inputs.map(x => ({ inlineData: parseDataUrl(x) })), { text }];
   const generate = (model: string) => client.models.generateContent({
     model,
-    contents: { parts: [...inputs.map(x => ({ inlineData: parseDataUrl(x) })), { text }] },
+    contents: { parts },
     config: { systemInstruction, imageConfig: { aspectRatio, imageSize } },
   });
   // Fall back down the list only when a model is unavailable, never on other errors.

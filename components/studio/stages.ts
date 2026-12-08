@@ -1,4 +1,5 @@
 import type { ImageItem } from '../../types';
+import { ALIGN_THRESHOLD } from '../../services/registration';
 
 export type StageKey = string;
 
@@ -34,6 +35,13 @@ export function stageList(item: ImageItem): StageView[] {
     list.push(
       { key: 'cutout', number: 1, label: 'Cutout', url: s.cutoutUrl, file: `${base}-1-cutout`, transparent: true },
       { key: 'background', number: 2, label: 'Background', url: s.backgroundUrl, file: `${base}-2-background`, previous: 'original' },
+    );
+    if (s.relightUrl) {
+      const used = (s.relightScore ?? 0) >= ALIGN_THRESHOLD;
+      list.push({ key: 'relight', label: used ? 'Relight pass' : `Relight pass (not used, match ${(s.relightScore ?? 0).toFixed(2)})`,
+        url: s.relightUrl, file: `${base}-2c-relight-pass`, previous: 'background', rejected: !used });
+    }
+    list.push(
       { key: 'colour', number: 3, label: 'Colour cast', url: s.colourUrl, file: `${base}-3-colour-cast`, previous: 'background' },
       { key: 'edges', number: 4, label: 'Edges and shadows', url: s.edgesUrl, file: `${base}-4-edges-shadows`, previous: 'colour' },
       { key: 'final', number: 5, label: 'Batch colour', url: s.finalUrl, file: `${base}-5-final`, previous: 'edges' },

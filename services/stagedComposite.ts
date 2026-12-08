@@ -4,7 +4,7 @@
  *
  *   1 Cutout          the real furniture, exactly as photographed
  *   2 Background      Nano Banana's version of the photo: new garden, recreated ground, shadows
- *   3 Colour cast     the real furniture on the background, taking on the model's light and colour
+ *   3 Colour cast     the real furniture on the background, taking on the light of the relight pass
  *   4 Edges/shadows   old-background fringe removed, outline softened, optional extra contact shadows
  *   5 Batch colour    exposure, cast and saturation matched to the reference photo of the batch
  */

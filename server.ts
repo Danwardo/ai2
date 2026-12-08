@@ -64,7 +64,7 @@ app.post('/api/scene/generate', async (req, res) => {
     const ratio = furniture?.aspectRatio || requestedRatio;
     const aspectRatio = ratio && allowedRatios.includes(ratio) ? ratio : '4:3';
     if (engine !== 'current' && !furniture?.backgroundOnly) {
-      const inputs = [furniture?.source, reference?.source].filter((x): x is string => x !== undefined);
+      const inputs = [furniture?.source, reference?.source, furniture?.mask, furniture?.sceneImage].filter((x): x is string => x !== undefined);
       if ((furniture && !furniture.source) || (reference && !reference.source) ||
           inputs.some(x => typeof x !== 'string' || !/^data:image\/(jpeg|png|webp);base64,/i.test(x))) {
         res.status(400).json({ error: 'Please supply valid product and scene photographs.' });
