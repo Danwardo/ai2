@@ -22,27 +22,27 @@ export const PlacementControls: React.FC<PlacementControlsProps> = ({
   };
 
   return (
-    <div className="bg-slate-900/70 border border-slate-800 rounded-3xl p-5 space-y-5 shadow-xl">
+    <div className="space-y-5">
       {/* Speed & Resolution Control */}
       <div className="space-y-2.5">
         <div className="flex items-center justify-between">
-          <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
-            <i className="fa-solid fa-gauge-high text-blue-400"></i> Image quality
+          <label className="text-[13px] font-medium text-neutral-200 flex items-center gap-1.5">
+            <i className="fa-solid fa-gauge-high text-teak-400"></i> Image quality
           </label>
-          <span className="text-[9px] font-semibold text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded-full border border-blue-500/20">
+          <span className="text-[9px] font-semibold text-teak-400 bg-teak-500/10 px-2 py-0.5 rounded-full border border-teak-500/20">
             {settings.performanceSpeed === 'turbo' ? '1K' : settings.performanceSpeed === 'studio' ? '2K' : '4K'}
           </span>
         </div>
 
-        <div className="grid grid-cols-3 gap-1.5 bg-slate-950 p-1 rounded-2xl border border-slate-800">
+        <div className="grid grid-cols-3 gap-1.5 bg-neutral-950 p-1 rounded border border-neutral-800">
           <button
             type="button"
             disabled={disabled}
             onClick={() => updateSetting('performanceSpeed', 'turbo')}
-            className={`py-2 px-2 rounded-xl text-[10px] font-bold transition-all flex flex-col items-center gap-0.5 ${
+            className={`py-2 px-2 rounded text-[10px] font-bold transition-all flex flex-col items-center gap-0.5 ${
               settings.performanceSpeed === 'turbo'
-                ? 'bg-blue-600 text-white shadow-md shadow-blue-500/30'
-                : 'text-slate-400 hover:text-slate-200'
+                ? 'bg-teak-600 text-white'
+                : 'text-neutral-400 hover:text-neutral-200'
             }`}
           >
             <span>⚡ Turbo (1K)</span>
@@ -53,10 +53,10 @@ export const PlacementControls: React.FC<PlacementControlsProps> = ({
             type="button"
             disabled={disabled}
             onClick={() => updateSetting('performanceSpeed', 'studio')}
-            className={`py-2 px-2 rounded-xl text-[10px] font-bold transition-all flex flex-col items-center gap-0.5 ${
+            className={`py-2 px-2 rounded text-[10px] font-bold transition-all flex flex-col items-center gap-0.5 ${
               settings.performanceSpeed === 'studio'
-                ? 'bg-blue-600 text-white shadow-md shadow-blue-500/30'
-                : 'text-slate-400 hover:text-slate-200'
+                ? 'bg-teak-600 text-white'
+                : 'text-neutral-400 hover:text-neutral-200'
             }`}
           >
             <span>✨ Studio (2K)</span>
@@ -67,10 +67,10 @@ export const PlacementControls: React.FC<PlacementControlsProps> = ({
             type="button"
             disabled={disabled}
             onClick={() => updateSetting('performanceSpeed', 'ultra')}
-            className={`py-2 px-2 rounded-xl text-[10px] font-bold transition-all flex flex-col items-center gap-0.5 ${
+            className={`py-2 px-2 rounded text-[10px] font-bold transition-all flex flex-col items-center gap-0.5 ${
               settings.performanceSpeed === 'ultra'
-                ? 'bg-blue-600 text-white shadow-md shadow-blue-500/30'
-                : 'text-slate-400 hover:text-slate-200'
+                ? 'bg-teak-600 text-white'
+                : 'text-neutral-400 hover:text-neutral-200'
             }`}
           >
             <span>💎 Master (4K)</span>
@@ -81,8 +81,8 @@ export const PlacementControls: React.FC<PlacementControlsProps> = ({
 
       {showManualPlacement && <>
       {/* Scale & Room Depth */}
-      <div className="space-y-2 pt-2 border-t border-slate-800">
-        <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+      <div className="space-y-2 pt-2 border-t border-neutral-800">
+        <label className="text-[13px] font-medium text-neutral-200 block">
           Scale & Perspective Depth
         </label>
         <div className="grid grid-cols-3 gap-1.5">
@@ -96,39 +96,39 @@ export const PlacementControls: React.FC<PlacementControlsProps> = ({
               type="button"
               disabled={disabled}
               onClick={() => updateSetting('scaleDepth', item.id as ScaleDepth)}
-              className={`py-2 px-1 rounded-xl text-center border transition-all ${
+              className={`py-2 px-1 rounded text-center border transition-all ${
                 settings.scaleDepth === item.id
-                  ? 'bg-blue-600/20 border-blue-500 text-blue-300 font-bold shadow-sm'
-                  : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'
+                  ? 'bg-teak-600/20 border-teak-500 text-teak-300 font-bold'
+                  : 'bg-neutral-950/60 border-neutral-800 text-neutral-400 hover:text-neutral-200 hover:border-neutral-700'
               }`}
             >
               <div className="text-[10px] leading-tight font-semibold">{item.label}</div>
-              <div className="text-[8px] text-slate-500 leading-tight">{item.sub}</div>
+              <div className="text-[8px] text-neutral-500 leading-tight">{item.sub}</div>
             </button>
           ))}
         </div>
       </div>
 
       {/* Accuracy & Physical Realism Toggles */}
-      <div className="space-y-2.5 pt-2 border-t border-slate-800">
-        <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+      <div className="space-y-2.5 pt-2 border-t border-neutral-800">
+        <label className="text-[13px] font-medium text-neutral-200 block">
           Furniture placement
         </label>
 
         {/* Floor Contact Shadows */}
         <div 
           onClick={() => !disabled && updateSetting('lockGroundShadows', !settings.lockGroundShadows)}
-          className="flex items-center justify-between p-2 rounded-xl bg-slate-950/60 border border-slate-800 hover:border-slate-700 cursor-pointer transition-colors"
+          className="flex items-center justify-between p-2 rounded bg-neutral-950/60 border border-neutral-800 hover:border-neutral-700 cursor-pointer transition-colors"
         >
           <div className="flex items-center gap-2">
             <div className={`w-3.5 h-3.5 rounded border flex items-center justify-center text-[8px] transition-all ${
-              settings.lockGroundShadows ? 'bg-blue-600 border-blue-500 text-white' : 'border-slate-700 bg-slate-900'
+              settings.lockGroundShadows ? 'bg-teak-600 border-teak-500 text-white' : 'border-neutral-700 bg-neutral-900'
             }`}>
               {settings.lockGroundShadows && <i className="fa-solid fa-check"></i>}
             </div>
             <div>
-              <p className="text-[10px] font-bold text-slate-300">Floor Contact & Occlusion Shadows</p>
-              <p className="text-[8px] text-slate-500">Grounds legs firmly on floor plane; avoids floating</p>
+              <p className="text-[10px] font-bold text-neutral-300">Floor Contact & Occlusion Shadows</p>
+              <p className="text-[8px] text-neutral-500">Grounds legs firmly on floor plane; avoids floating</p>
             </div>
           </div>
         </div>

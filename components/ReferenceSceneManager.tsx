@@ -105,18 +105,18 @@ export const ReferenceSceneManager: React.FC<ReferenceSceneManagerProps> = ({
   };
 
   return (
-    <div className="bg-slate-900/70 border border-slate-800 rounded-3xl p-5 space-y-5 shadow-xl">
+    <div className="space-y-5">
       {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-xl bg-blue-500/10 border border-blue-500/20 text-blue-400 flex items-center justify-center text-sm shadow-inner">
+          <div className="w-8 h-8 rounded bg-teak-500/10 border border-teak-500/20 text-teak-400 flex items-center justify-center text-sm">
             <i className="fa-solid fa-layer-group"></i>
           </div>
           <div>
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">
+            <h3 className="text-[13px] font-medium text-neutral-200">
               Shared background
             </h3>
-            <p className="text-[10px] text-slate-500 font-medium">
+            <p className="text-[10px] text-neutral-500 font-medium">
               Approve the location for the batch
             </p>
           </div>
@@ -126,7 +126,7 @@ export const ReferenceSceneManager: React.FC<ReferenceSceneManagerProps> = ({
           <button
             disabled={disabled}
             onClick={() => onSceneSelect(null)}
-            className="text-[10px] text-slate-400 hover:text-red-400 px-2 py-1 rounded-lg hover:bg-red-500/10 transition-colors flex items-center gap-1 font-semibold"
+            className="text-[10px] text-neutral-400 hover:text-red-400 px-2 py-1 rounded-lg hover:bg-red-500/10 transition-colors flex items-center gap-1 font-semibold"
             title="Remove scene and use prompt description"
           >
             <i className="fa-solid fa-xmark"></i> Clear
@@ -140,7 +140,7 @@ export const ReferenceSceneManager: React.FC<ReferenceSceneManagerProps> = ({
           <div 
             ref={previewRef}
             onClick={showManualPlacement ? handlePreviewClick : undefined}
-            className={`relative rounded-2xl overflow-hidden border border-blue-500/30 bg-slate-950 shadow-inner ${showManualPlacement ? 'cursor-crosshair' : ''}`}
+            className={`relative rounded overflow-hidden border border-teak-500/30 bg-neutral-950 ${showManualPlacement ? 'cursor-crosshair' : ''}`}
           >
             <img 
               src={activeScene.previewUrl} 
@@ -156,22 +156,22 @@ export const ReferenceSceneManager: React.FC<ReferenceSceneManagerProps> = ({
               }}
             >
               <div className="relative flex items-center justify-center">
-                <span className="absolute w-8 h-8 bg-blue-500/30 rounded-full animate-ping"></span>
-                <span className="w-6 h-6 bg-blue-600 border-2 border-white rounded-full shadow-lg flex items-center justify-center text-white text-[9px]">
+                <span className="absolute w-8 h-8 bg-teak-500/30 rounded-full animate-ping"></span>
+                <span className="w-6 h-6 bg-teak-600 border-2 border-white rounded-full flex items-center justify-center text-white text-[9px]">
                   <i className="fa-solid fa-couch"></i>
                 </span>
-                <div className="absolute top-7 bg-slate-900/90 backdrop-blur-md px-2 py-0.5 rounded text-[8px] font-bold text-white border border-slate-700 whitespace-nowrap shadow-md">
+                <div className="absolute top-7 bg-neutral-900/90 backdrop-blur-md px-2 py-0.5 rounded text-[8px] font-bold text-white border border-neutral-700 whitespace-nowrap">
                   Floor Anchor ({Math.round(settings.customPoint?.x ?? 50)}%, {Math.round(settings.customPoint?.y ?? 75)}%)
                 </div>
               </div>
             </div>}
 
             {/* Overlay hint */}
-            <div className="absolute inset-x-0 bottom-0 p-2.5 bg-gradient-to-t from-black/80 via-black/40 to-transparent flex items-center justify-between pointer-events-none">
+            <div className="absolute inset-x-0 bottom-0 p-2.5 bg-neutral-950/85 flex items-center justify-between pointer-events-none">
               <span className="text-[10px] font-bold text-white truncate drop-shadow">
                 {activeScene.title}
               </span>
-              {showManualPlacement && <span className="text-[9px] text-blue-300 bg-blue-950/70 border border-blue-500/30 px-2 py-0.5 rounded-full font-medium backdrop-blur-sm">
+              {showManualPlacement && <span className="text-[9px] text-teak-300 bg-teak-950/70 border border-teak-500/30 px-2 py-0.5 rounded-full font-medium backdrop-blur-sm">
                 Click to place anchor
               </span>}
             </div>
@@ -182,30 +182,30 @@ export const ReferenceSceneManager: React.FC<ReferenceSceneManagerProps> = ({
             {showManualPlacement && <>
             <button
               onClick={() => setAnchorPreset('center')}
-              className={`py-1.5 px-2 rounded-xl text-[10px] font-semibold border transition-all flex items-center justify-center gap-1.5 ${
+              className={`py-1.5 px-2 rounded text-[10px] font-semibold border transition-all flex items-center justify-center gap-1.5 ${
                 settings.anchor === 'center'
-                  ? 'bg-blue-600 text-white border-blue-500 shadow-md shadow-blue-500/20'
-                  : 'bg-slate-800/80 text-slate-300 border-slate-700/60 hover:bg-slate-700'
+                  ? 'bg-teak-600 text-white border-teak-500'
+                  : 'bg-neutral-800/80 text-neutral-300 border-neutral-700/60 hover:bg-neutral-700'
               }`}
             >
               <i className="fa-solid fa-arrows-to-dot text-[9px]"></i> Center
             </button>
             <button
               onClick={() => setAnchorPreset('left')}
-              className={`py-1.5 px-2 rounded-xl text-[10px] font-semibold border transition-all flex items-center justify-center gap-1.5 ${
+              className={`py-1.5 px-2 rounded text-[10px] font-semibold border transition-all flex items-center justify-center gap-1.5 ${
                 settings.anchor === 'left'
-                  ? 'bg-blue-600 text-white border-blue-500 shadow-md shadow-blue-500/20'
-                  : 'bg-slate-800/80 text-slate-300 border-slate-700/60 hover:bg-slate-700'
+                  ? 'bg-teak-600 text-white border-teak-500'
+                  : 'bg-neutral-800/80 text-neutral-300 border-neutral-700/60 hover:bg-neutral-700'
               }`}
             >
               <i className="fa-solid fa-arrow-left text-[9px]"></i> Left
             </button>
             <button
               onClick={() => setAnchorPreset('right')}
-              className={`py-1.5 px-2 rounded-xl text-[10px] font-semibold border transition-all flex items-center justify-center gap-1.5 ${
+              className={`py-1.5 px-2 rounded text-[10px] font-semibold border transition-all flex items-center justify-center gap-1.5 ${
                 settings.anchor === 'right'
-                  ? 'bg-blue-600 text-white border-blue-500 shadow-md shadow-blue-500/20'
-                  : 'bg-slate-800/80 text-slate-300 border-slate-700/60 hover:bg-slate-700'
+                  ? 'bg-teak-600 text-white border-teak-500'
+                  : 'bg-neutral-800/80 text-neutral-300 border-neutral-700/60 hover:bg-neutral-700'
               }`}
             >
               <i className="fa-solid fa-arrow-right text-[9px]"></i> Right
@@ -213,7 +213,7 @@ export const ReferenceSceneManager: React.FC<ReferenceSceneManagerProps> = ({
             </>}
             <button
               onClick={() => fileInputRef.current?.click()}
-              className="py-1.5 px-2 rounded-xl text-[10px] font-semibold border border-slate-700/60 bg-slate-800/80 text-slate-300 hover:bg-slate-700 hover:text-white transition-all flex items-center justify-center gap-1"
+              className="py-1.5 px-2 rounded text-[10px] font-semibold border border-neutral-700/60 bg-neutral-800/80 text-neutral-300 hover:bg-neutral-700 hover:text-white transition-all flex items-center justify-center gap-1"
             >
               <i className="fa-solid fa-arrow-up-from-bracket text-[9px]"></i> Swap
             </button>
@@ -231,29 +231,29 @@ export const ReferenceSceneManager: React.FC<ReferenceSceneManagerProps> = ({
             if (file) handleCustomFileUpload(file);
           }}
           onClick={() => fileInputRef.current?.click()}
-          className={`border-2 border-dashed rounded-2xl p-6 text-center cursor-pointer transition-all ${
+          className={`border-2 border-dashed rounded p-6 text-center cursor-pointer transition-all ${
             isDragging 
-              ? 'border-blue-500 bg-blue-500/10' 
-              : 'border-slate-800 hover:border-slate-700 bg-slate-950/40 hover:bg-slate-900/50'
+              ? 'border-teak-500 bg-teak-500/10' 
+              : 'border-neutral-800 hover:border-neutral-700 bg-neutral-950/40 hover:bg-neutral-900/50'
           }`}
         >
-          <div className="w-10 h-10 rounded-2xl bg-blue-500/10 text-blue-400 border border-blue-500/20 flex items-center justify-center mx-auto mb-2 text-base">
+          <div className="w-10 h-10 rounded bg-teak-500/10 text-teak-400 border border-teak-500/20 flex items-center justify-center mx-auto mb-2 text-base">
             <i className="fa-solid fa-cloud-arrow-up"></i>
           </div>
-          <p className="text-xs font-bold text-slate-200">Upload Your Designed Scene</p>
-          <p className="text-[10px] text-slate-500 mt-1 max-w-[200px] mx-auto leading-relaxed">
+          <p className="text-xs font-bold text-neutral-200">Upload Your Designed Scene</p>
+          <p className="text-[10px] text-neutral-500 mt-1 max-w-[200px] mx-auto leading-relaxed">
             Supply your 3D CAD render, room photo, showroom, or architectural setting
           </p>
         </div>
       )}
 
       {/* Preset Reference Scenes for Instant Testing */}
-      <div className="space-y-2 pt-2 border-t border-slate-800/80">
+      <div className="space-y-2 pt-2 border-t border-neutral-800/80">
         <div className="flex items-center justify-between text-[10px]">
-          <span className="font-bold uppercase tracking-wider text-slate-400">
+          <span className="font-bold text-neutral-400">
             Or Pick a Designer Scene
           </span>
-          <span className="text-slate-600 font-medium">1-Click Presets</span>
+          <span className="text-neutral-600 font-medium">1-Click Presets</span>
         </div>
 
         <div className="grid grid-cols-4 gap-2">
@@ -265,10 +265,10 @@ export const ReferenceSceneManager: React.FC<ReferenceSceneManagerProps> = ({
                 key={preset.id}
                 onClick={() => handlePresetSelect(preset)}
                 disabled={disabled || isLoading}
-                className={`group relative aspect-video rounded-xl overflow-hidden border-2 transition-all ${
+                className={`group relative aspect-video rounded overflow-hidden border-2 transition-all ${
                   isSelected 
-                    ? 'border-blue-500 ring-2 ring-blue-500/20' 
-                    : 'border-slate-800 hover:border-slate-700 opacity-70 hover:opacity-100'
+                    ? 'border-teak-500 ring-2 ring-teak-500/20' 
+                    : 'border-neutral-800 hover:border-neutral-700 opacity-70 hover:opacity-100'
                 }`}
                 title={preset.title}
               >
@@ -282,7 +282,7 @@ export const ReferenceSceneManager: React.FC<ReferenceSceneManagerProps> = ({
                     <i className="fa-solid fa-spinner fa-spin text-white text-xs"></i>
                   )}
                   {isSelected && !isLoading && (
-                    <div className="w-4 h-4 bg-blue-600 rounded-full flex items-center justify-center text-[8px] text-white shadow">
+                    <div className="w-4 h-4 bg-teak-600 rounded-full flex items-center justify-center text-[8px] text-white shadow">
                       <i className="fa-solid fa-check"></i>
                     </div>
                   )}

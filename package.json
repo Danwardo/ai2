@@ -1,7 +1,7 @@
 {
   "name": "nano-banana-pro:-background-reimagined",
   "private": true,
-  "version": "0.0.0",
+  "version": "2.1.0",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
@@ -9,7 +9,7 @@
     "build": "vite build",
     "lint": "tsc --noEmit",
     "preview": "vite preview",
-    "test": "node --experimental-strip-types --test tests/prompts.test.mjs tests/colour.test.mjs",
+    "test": "node --experimental-strip-types --test tests/prompts.test.mjs tests/colour.test.mjs tests/zip.test.mjs",
     "batch-test": "tsx scripts/batch-test.ts"
   },
   "dependencies": {

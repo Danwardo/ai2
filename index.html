@@ -1,18 +1,41 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Nano Banana Pro: Background Reimagined</title>
+    <title>Scene Studio</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..700&display=swap" rel="stylesheet">
     <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+      // Teak: the one accent, for the selected item and the main action. The rest stays neutral grey so
+      // it does not colour how the photos are judged.
+      tailwind.config = {
+        theme: {
+          extend: {
+            colors: {
+              teak: {
+                50: '#faf5ec', 100: '#f2e5cc', 200: '#e6cb9c', 300: '#d9b06d', 400: '#cf9d50',
+                500: '#c8913f', 600: '#a8742f', 700: '#855a26', 800: '#5f4120', 900: '#3d2b17', 950: '#24190e',
+              },
+            },
+            fontFamily: { sans: ['Archivo', 'ui-sans-serif', 'system-ui', 'sans-serif'] },
+          },
+        },
+      };
+    </script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <style>
-        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
         body {
-            font-family: 'Inter', sans-serif;
-            background-color: #0f172a;
-            color: #f8fafc;
+            font-family: 'Archivo', ui-sans-serif, system-ui, sans-serif;
+            background-color: #171717;
+            color: #f5f5f4;
+        }
+        .tabular { font-variant-numeric: tabular-nums; }
+        :focus-visible { outline: 2px solid #c8913f; outline-offset: 2px; }
+        @media (prefers-reduced-motion: reduce) {
+          *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
         }
     </style>
 </head>

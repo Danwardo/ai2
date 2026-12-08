@@ -1,0 +1,182 @@
+import React, { useEffect, useState } from 'react';
+import type { ImageItem } from '../../types';
+import { Button, checkerboard } from './ui';
+import { stageList, type StageKey } from './stages';
+
+interface StageViewerProps {
+  item: ImageItem | null;
+  stage: StageKey;
+  onStage: (stage: StageKey) => void;
+  /** The result was made with earlier settings: show it, but say so. */
+  stale: boolean;
+  progress: string;
+  busy: boolean;
+  primaryLabel: string;
+  onPrimary: () => void;
+  primaryDisabled: boolean;
+  onRegenerateBackground: () => void;
+  onDownload: () => void;
+  downloadLabel: string;
+  canDownload: boolean;
+  onAdd: () => void;
+  onDropFiles: (files: File[]) => void;
+  /** Extra content under the photo, e.g. engine comparisons. */
+  footer?: React.ReactNode;
+}
+
+const extensionOf = (url: string) =>
+  url.startsWith('data:image/png') ? 'png' : url.startsWith('data:image/webp') ? 'webp' : 'jpg';
+
+/**
+ * The selected photo on a neutral canvas, with the pipeline as a filmstrip above it: Original, then
+ * stages 1 to 5. Any stage can be compared with the original and downloaded on its own.
+ */
+const StageViewer: React.FC<StageViewerProps> = ({
+  item, stage, onStage, stale, progress, busy, primaryLabel, onPrimary, primaryDisabled,
+  onRegenerateBackground, onDownload, downloadLabel, canDownload, onAdd, onDropFiles, footer,
+}) => {
+  const [compare, setCompare] = useState(false);
+  const [split, setSplit] = useState(50);
+  const [elapsed, setElapsed] = useState(0);
+
+  useEffect(() => {
+    if (item?.status !== 'processing') return;
+    const started = Date.now();
+    setElapsed(0);
+    const timer = setInterval(() => setElapsed((Date.now() - started) / 1000), 200);
+    return () => clearInterval(timer);
+  }, [item?.id, item?.status]);
+
+  if (!item) {
+    return (
+      <main className="flex min-h-0 flex-col items-center justify-center gap-3 bg-neutral-800 p-8 text-center"
+        onDragOver={event => event.preventDefault()}
+        onDrop={event => {
+          event.preventDefault();
+          const files = Array.from<File>(event.dataTransfer?.files ?? []).filter(file => file.type.startsWith('image/'));
+          if (files.length) onDropFiles(files);
+        }}>
+        <p className="text-lg font-medium text-neutral-100">Add the furniture photos for this batch</p>
+        <p className="max-w-md text-sm text-neutral-400">
+          Drop them anywhere here. You'll see every stage of each photo: the cutout, the new background,
+          the colour cast, edges and shadows, and the batch colour match.
+        </p>
+        <Button variant="primary" onClick={onAdd}>Add photos</Button>
+      </main>
+    );
+  }
+
+  const list = stageList(item);
+  const current = list.find(view => view.key === stage) ?? list[list.length - 1];
+  const original = list[0];
+  const processing = item.status === 'processing';
+  const comparing = compare && current.key !== 'original' && !processing;
+
+  return (
+    <main className="flex min-h-0 flex-col bg-neutral-800">
+      {list.length > 1 && (
+        <nav aria-label="Stages" className="border-b border-neutral-900 bg-neutral-900/60 px-4 pt-3">
+          <ol className="flex gap-2 overflow-x-auto pb-3">
+            {list.map(view => {
+              const selected = view.key === current.key;
+              return (
+                <li key={view.key} className="shrink-0">
+                  <button type="button" onClick={() => onStage(view.key)} aria-current={selected ? 'step' : undefined}
+                    className={`block w-32 rounded text-left ${selected ? 'ring-2 ring-teak-500' : 'ring-1 ring-neutral-700 hover:ring-neutral-500'}`}>
+                    <span className="block aspect-[3/2] overflow-hidden rounded-t" style={view.transparent ? checkerboard : undefined}>
+                      <img src={view.url} alt="" className="h-full w-full object-contain" />
+                    </span>
+                    <span className="flex items-baseline gap-1.5 px-2 py-1 text-[11px]">
+                      {view.number !== undefined && <span className={`tabular font-semibold ${selected ? 'text-teak-400' : 'text-neutral-500'}`}>{view.number}</span>}
+                      <span className={`truncate ${selected ? 'text-neutral-100' : 'text-neutral-400'}`}>{view.label}</span>
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
+        </nav>
+      )}
+
+      <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4">
+        <div className="relative max-h-full" style={current.transparent && !comparing ? checkerboard : undefined}>
+          {comparing ? (
+            <div className="relative">
+              <img src={original.url} alt={`Original of ${item.file.name}`} className="block max-h-[calc(100vh-17rem)] w-auto max-w-full object-contain" />
+              <img src={current.url} alt={`${current.label} of ${item.file.name}`}
+                className="absolute inset-0 h-full w-full object-contain"
+                style={{ clipPath: `inset(0 0 0 ${split}%)`, ...(current.transparent ? checkerboard : {}) }} />
+              <span aria-hidden className="absolute inset-y-0 w-px bg-teak-400" style={{ left: `${split}%` }} />
+              <span className="absolute left-2 top-2 rounded-sm bg-neutral-950/80 px-1.5 py-0.5 text-[11px]">Original</span>
+              <span className="absolute right-2 top-2 rounded-sm bg-neutral-950/80 px-1.5 py-0.5 text-[11px]">{current.label}</span>
+            </div>
+          ) : (
+            <img src={processing ? item.previewUrl : current.url} alt={`${current.label} of ${item.file.name}`}
+              className={`block max-h-[calc(100vh-17rem)] w-auto max-w-full object-contain ${processing ? 'opacity-40' : ''}`} />
+          )}
+        </div>
+        {processing && (
+          <div role="status" className="absolute inset-x-0 bottom-6 mx-auto w-fit rounded bg-neutral-950/90 px-4 py-2.5 text-center">
+            <p className="text-sm text-neutral-100">{progress || 'Working on this photo'}</p>
+            <p className="tabular text-xs text-neutral-400">{elapsed.toFixed(1)} s</p>
+          </div>
+        )}
+      </div>
+
+      <div className="space-y-3 border-t border-neutral-900 bg-neutral-900/60 px-4 py-3">
+        {item.status === 'error' && item.error && (
+          <p role="alert" className="text-sm text-red-300">{item.error}</p>
+        )}
+        {stale && item.resultUrl && (
+          <p className="text-sm text-neutral-300">This result was made with earlier settings. Generate it again to apply the current ones.</p>
+        )}
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-neutral-400">
+          <span className="truncate text-sm text-neutral-200">{item.file.name}</span>
+          {item.model && <span>Model: {item.model}</span>}
+          {item.stages && (
+            <span title="How closely Nano Banana kept your photo's framing. Below 0.60 the photo is retried.">
+              Line-up match: <span className="tabular">{item.stages.score.toFixed(2)}</span>
+            </span>
+          )}
+          {item.processingTimeMs !== undefined && item.status === 'completed' && (
+            <span>Took <span className="tabular">{(item.processingTimeMs / 1000).toFixed(1)}</span> s</span>
+          )}
+        </div>
+        {list.length > 1 && (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <label className="flex items-center gap-2 text-sm text-neutral-300">
+              <input type="checkbox" checked={compare} onChange={event => setCompare(event.target.checked)}
+                disabled={current.key === 'original'} className="accent-teak-500" />
+              Compare with original
+            </label>
+            {comparing && (
+              <input type="range" min={0} max={100} value={split} onChange={event => setSplit(Number(event.target.value))}
+                aria-label="Comparison divider" className="w-48 accent-teak-500" />
+            )}
+          </div>
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="primary" disabled={primaryDisabled} onClick={onPrimary}>{primaryLabel}</Button>
+          {item.stages && (
+            <Button disabled={busy} onClick={onRegenerateBackground}
+              title="A new Nano Banana request for stage 2 only. Uses API credit.">
+              Regenerate background
+            </Button>
+          )}
+          {current.key !== 'original' && !processing && (
+            <a href={current.url} download={`${current.file}.${extensionOf(current.url)}`}
+              className="inline-flex items-center rounded border border-neutral-600 px-3 py-2 text-sm text-neutral-100 hover:border-neutral-400">
+              Download this stage
+            </a>
+          )}
+          {item.resultUrl && !stale && (
+            <Button disabled={!canDownload} onClick={onDownload}>{downloadLabel}</Button>
+          )}
+        </div>
+        {footer}
+      </div>
+    </main>
+  );
+};
+
+export default StageViewer;

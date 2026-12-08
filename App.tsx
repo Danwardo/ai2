@@ -2,7 +2,6 @@ import type { Engine } from './types';
 import React, { useState, useRef } from 'react';
 import ReferenceSceneManager from './components/ReferenceSceneManager';
 import PlacementControls from './components/PlacementControls';
-import ImageViewer from './components/ImageViewer';
 import { 
   generateEmptyScene,
   describeScene,
@@ -18,7 +17,13 @@ import { analysePhoto, makeFillSource, compositeLocked, alignmentScore } from '.
 import { ALIGNMENT_THRESHOLD } from './services/maskLogic';
 import { renderStages } from './services/stagedComposite';
 import { DEFAULT_STAGE_SETTINGS, type StageSettings } from './services/colourLogic';
-import StageInspector from './components/StageInspector';
+import PhotoRail from './components/studio/PhotoRail';
+import StageViewer from './components/studio/StageViewer';
+import AdjustPanel from './components/studio/AdjustPanel';
+import { Button, Field, Section, Toggle, inputClass } from './components/studio/ui';
+import { stageList, baseName, type StageKey } from './components/studio/stages';
+import { createZip, dataUrlBytes, dataUrlExtension, type ZipEntry } from './services/zip';
+import { APP_VERSION, APP_COMMIT, APP_BUILT } from './services/version';
 
 const SAMPLE_FURNITURE_URLS = [
   {
@@ -127,6 +132,11 @@ const App: React.FC = () => {
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []) as File[];
+    e.target.value = "";
+    await addFiles(files);
+  };
+
+  const addFiles = async (files: File[]) => {
     if (files.length === 0) return;
 
     const newItems: ImageItem[] = await Promise.all(
@@ -151,7 +161,6 @@ const App: React.FC = () => {
       })
     );
 
-    e.target.value = "";
     setImages(prev => [...prev, ...newItems]);
     if (!activeId && newItems.length > 0) {
       setActiveId(newItems[0].id);
@@ -631,469 +640,351 @@ const App: React.FC = () => {
     setActiveId(null);
   };
 
+  /**
+   * One zip with everything needed to judge a test batch: each photo's original and every stage, the
+   * settings and text sent to the model, and the scene. Built in the browser, nothing is uploaded.
+   */
+  const downloadTestPack = async () => {
+    setExporting(true);
+    setActionError('');
+    try {
+      const encoder = new TextEncoder();
+      const stamp = new Date();
+      const folder = `scene-studio-test-${stamp.toISOString().slice(0, 16).replace(/[:T]/g, '-')}`;
+      const entries: ZipEntry[] = [];
+      const add = (name: string, data: Uint8Array) => entries.push({ name: `${folder}/${name}`, data });
+      const photos = [];
+      for (const [index, item] of images.entries()) {
+        const dir = `${String(index + 1).padStart(2, '0')}-${baseName(item)}`;
+        const ext = item.file.name.split('.').pop() || 'jpg';
+        add(`${dir}/0-original.${ext}`, new Uint8Array(await item.file.arrayBuffer()));
+        for (const view of stageList(item).slice(1)) {
+          if (view.url.startsWith('data:')) add(`${dir}/${view.file.slice(baseName(item).length + 1)}.${dataUrlExtension(view.url)}`, dataUrlBytes(view.url));
+        }
+        if (item.stages && item.stages.modelUrl !== item.stages.backgroundUrl && item.stages.modelUrl.startsWith('data:')) {
+          add(`${dir}/2b-model-raw.${dataUrlExtension(item.stages.modelUrl)}`, dataUrlBytes(item.stages.modelUrl));
+        }
+        photos.push({
+          folder: dir,
+          file: item.file.name,
+          status: item.status,
+          error: item.error || undefined,
+          currentSettings: item.compositionKey === currentKey,
+          model: item.model,
+          seconds: item.processingTimeMs ? Math.round(item.processingTimeMs / 100) / 10 : undefined,
+          lineUpMatch: item.stages ? Math.round(item.stages.score * 1000) / 1000 : undefined,
+          stageSettings: item.stages?.settings,
+          keepRealGround: item.stages?.keepGround,
+          colourReference: item.id === gradeRefId,
+          textSentToModel: item.stages?.setting,
+        });
+      }
+      if (activeScene) {
+        if (activeScene.previewUrl.startsWith('data:')) add(`scene/scene-photo.${dataUrlExtension(activeScene.previewUrl)}`, dataUrlBytes(activeScene.previewUrl));
+        if (activeScene.sceneText) add('scene/scene-description-shared-with-batch.txt', encoder.encode(activeScene.sceneText));
+      }
+      const manifest = {
+        app: { version: APP_VERSION, commit: APP_COMMIT, built: APP_BUILT },
+        created: stamp.toISOString(),
+        engine, insertionMode, quality: settings.performanceSpeed, keepRealGround, furnitureAngle: orientation.trim() || undefined,
+        sceneDescription: prompt.trim(),
+        scene: activeScene ? { title: activeScene.title, model: activeScene.model, sourcePhoto: images.find(i => i.id === activeScene.sourceItemId)?.file.name } : undefined,
+        batchColour: { reference: images.find(i => i.id === gradeRefId)?.file.name, strength: gradeStrength },
+        photos,
+      };
+      add('manifest.json', encoder.encode(JSON.stringify(manifest, null, 2)));
+      add('README.txt', encoder.encode([
+        `Scene Studio test pack, version ${APP_VERSION} (${APP_COMMIT}), ${stamp.toLocaleString('en-GB')}`,
+        '',
+        'One folder per photo:',
+        '  0-original          the photo as uploaded',
+        '  1-cutout            the real furniture, exactly as photographed',
+        '  2-background        what the furniture is placed on (Nano Banana: garden, ground, shadows)',
+        '  2b-model-raw        Nano Banana\'s own image, when it differs from 2 (keep-real-ground mode)',
+        '  3-colour-cast       real furniture on the background, with the scene\'s light and colour',
+        '  4-edges-shadows     edge fringe removed, outline softened, extra contact shadows',
+        '  5-final             matched to the batch colour reference (the image that gets exported)',
+        '  result              photos made without stages (Previous engine, angle change or location photo)',
+        '',
+        'manifest.json lists the settings, model, timing and line-up match for every photo.',
+        'scene/ holds the shared scene photo and the description sent with every other photo.',
+      ].join('\n')));
+      const zip = createZip(entries, stamp);
+      const url = URL.createObjectURL(new Blob([zip.buffer as ArrayBuffer], { type: 'application/zip' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${folder}.zip`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (error) {
+      setActionError(error instanceof Error ? 'The test pack could not be built: ' + error.message : 'The test pack could not be built.');
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const activeImage = images.find(img => img.id === activeId);
+  // Which stage the centre view shows. Kept when switching photos, to compare the same stage.
+  const [viewStage, setViewStage] = useState<StageKey>('final');
+
+  const isStale = (item: ImageItem) => !!item.resultUrl && item.compositionKey !== currentKey;
+  const activeStale = !!activeImage && isStale(activeImage);
+  const sceneSourceId = insertionMode === 'nano' ? activeScene?.sourceItemId : undefined;
+  const sceneFirst = insertionMode === 'nano' && engine !== 'current';
+  const doneCount = images.filter(item => item.resultUrl && !isStale(item)).length;
+  const primaryLabel = direct ? 'Create photo from description'
+    : activeImage?.id === sceneSourceId ? 'Recreate scene from this photo'
+    : activeImage?.resultUrl ? 'Generate this photo again' : 'Generate this photo';
+  const runPrimary = () => activeImage && (activeImage.id === sceneSourceId
+    ? runSceneAction([], true) : runSceneAction([activeImage]));
+  const engineNames = { original: 'Original (Pro)', current: 'Previous', hybrid: 'Faster (Nano Banana 2.1)' };
 
   return (
-    <div className="min-h-screen bg-[#090d16] text-slate-100 font-sans selection:bg-blue-600 selection:text-white">
-      {/* Header */}
-      <header className="border-b border-slate-800/80 bg-slate-900/60 backdrop-blur-xl sticky top-0 z-40">
-        <div className="max-w-7xl mx-auto px-6 h-20 flex items-center justify-between">
-          <div className="flex items-center gap-4">
-            <div className="w-12 h-12 bg-gradient-to-tr from-blue-700 to-indigo-500 rounded-2xl flex items-center justify-center shadow-lg shadow-blue-500/25 border border-white/10">
-              <i className="fa-solid fa-couch text-xl text-white"></i>
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-lg font-bold tracking-tight text-white">
-                  StudioPro <span className="text-blue-400">Scene Compositor</span>
-                </h1>
-                <span className="text-[9px] font-bold bg-blue-500/10 text-blue-400 border border-blue-500/25 px-2 py-0.5 rounded-full uppercase tracking-wider">
-                  v2.0 Rapid
-                </span>
-              </div>
-              <p className="text-[10px] text-slate-400 font-semibold tracking-wide flex items-center gap-2">
-                <span>Direct Furniture-to-Scene Insertion</span>
-                <span className="text-slate-600">•</span>
-                <span className="text-blue-300">
-                  {settings.performanceSpeed === 'turbo' ? '⚡ Turbo Mode (1K)' : '✨ High Quality'}
-                </span>
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <button 
-              onClick={() => fileInputRef.current?.click()}
-              className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 rounded-xl text-xs font-bold transition-all border border-slate-700 flex items-center gap-2 text-slate-200"
-            >
-              <i className="fa-solid fa-plus text-blue-400"></i> Import Furniture
-            </button>
-            <button 
-              onClick={() => downloadImages(images)}
-              disabled={!canDownload || images.filter(img => img.resultUrl && img.compositionKey === currentKey).length === 0}
-              className="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed rounded-xl text-xs font-bold transition-all shadow-lg shadow-blue-500/25 flex items-center gap-2 text-white"
-            >
-              <i className="fa-solid fa-cloud-arrow-down"></i> Export Composites
-            </button>
-          </div>
+    <div className="flex h-screen flex-col bg-neutral-900 text-neutral-100">
+      <header className="flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-neutral-800 px-4 py-2">
+        <div className="flex items-baseline gap-3">
+          <h1 className="text-lg font-semibold tracking-tight" style={{ fontStretch: '88%' }}>Scene Studio</h1>
+          <span className="tabular text-xs text-neutral-400" title={APP_BUILT ? `Built ${new Date(APP_BUILT).toLocaleString('en-GB')}` : undefined}>
+            v{APP_VERSION} ({APP_COMMIT})
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          {busy && progress && <span role="status" className="hidden max-w-xs truncate text-xs text-teak-300 md:inline">{progress}</span>}
+          <Button onClick={() => fileInputRef.current?.click()}>Add photos</Button>
+          <span className="hidden sm:block">
+            <Button disabled={exporting || images.length === 0} onClick={() => void downloadTestPack()}
+              title="Every photo's original and stages, with settings, in one zip">
+              Download test pack
+            </Button>
+          </span>
+          <Button variant="primary" disabled={!canDownload || doneCount === 0} onClick={() => downloadImages(images)}>
+            Export {doneCount > 0 ? doneCount : ''} photo{doneCount === 1 ? '' : 's'}
+          </Button>
         </div>
       </header>
 
-      {/* Main Content Area */}
-      <main className="max-w-7xl mx-auto px-6 py-8 grid grid-cols-1 lg:grid-cols-12 gap-8">
-        
-        <section aria-labelledby="scene-design-title" className="lg:col-span-12 grid gap-5 lg:grid-cols-2">
-          <form onSubmit={event => {
-            event.preventDefault();
-            if (prompt.trim() || inspired) void runSceneAction([], true);
-          }} className="self-start rounded-3xl bg-slate-900/70 border border-slate-800 p-6 space-y-4">
-            <h2 id="scene-design-title" className="text-lg font-bold">Design your scene</h2>
-            <label htmlFor="scene-description" className="block text-sm font-semibold">{activeScene && insertionMode === 'nano' ? 'Scene and product instructions' : 'Describe the background'}</label>
-            <textarea id="scene-description" value={prompt} onChange={event => setPrompt(event.target.value)}
-              disabled={busy} rows={4} placeholder="A Cornish garden with a pale limestone terrace, olive trees and soft afternoon light"
-              className="block w-full rounded-xl bg-slate-950 border border-slate-700 p-3 text-sm" />
-            {!activeScene && insertionMode === 'nano' && (engine === 'current'
-              ? <p className="text-sm text-slate-300">Describe the setting and generate a scene, or upload a location photo. Furniture is then placed into that scene.</p>
-              : <p className="text-sm text-slate-300">Describe the setting, select your widest furniture photo and choose <strong>Create scene from selected photo</strong>. Only the background of that real photo is replaced, so it keeps the camera, light and focus. Once you approve it, every other photo is matched to that location.</p>)}
-            {activeScene && insertionMode === 'nano' && (
-              <>
-                <label className="flex items-center gap-2 text-sm font-semibold">
-                  <input type="checkbox" checked={inspired} disabled={busy}
-                    onChange={event => setUseInspiration(event.target.checked)} />
-                  Use this photo as inspiration
-                </label>
-                <p className="text-xs text-slate-300">
-                  {inspired ? 'Create a fresh view from the first photo. Take furniture and engraving from your product photo.' : 'Use the selected view as the starting point.'}
-                  {' '}Your instructions above apply when you insert furniture.
-                </p>
-              </>
-            )}
-            <button type="submit" disabled={busy || (!prompt.trim() && !inspired)}
-              className="rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold disabled:opacity-40">
-              {busy && progress === 'Generating background…' ? progress
-                : insertionMode === 'nano' && engine !== 'current'
-                  ? (activeScene ? 'Create a new scene from selected photo' : 'Create scene from selected photo')
-                  : inspired ? 'Create a new background from this photo' : activeScene ? 'Generate another scene' : 'Generate scene'}
-            </button>
-            {busy && progress === 'Generating background…' &&
-              <p role="status" className="text-xs text-slate-400">{insertionMode === 'nano' && engine !== 'current' ? 'Replacing the background of your selected photo.' : 'Creating your background with Nano Banana.'}</p>}
-            {actionError && <p role="alert" className="text-sm text-red-300">{actionError}</p>}
-            {activeScene && <p className="text-sm text-slate-300">{inspired ? 'Insert furniture directly below, or use the button above to replace the reference with a new scene.' : activeScene.sourceItemId ? 'Scene ready. Happy with it? Place the rest of your photos below: each gets this garden built around its own camera angle. Not quite right? Create a new one.' : 'Scene ready. Add your furniture photos below.'}</p>}
-            {activeScene?.sceneText && !inspired && (
-              <details className="text-xs text-slate-300">
-                <summary className="cursor-pointer text-slate-200">The garden every photo is built from (editable)</summary>
-                <textarea
-                  value={activeScene.sceneText}
-                  onChange={event => setActiveScene({ ...activeScene, sceneText: event.target.value })}
-                  rows={7}
-                  disabled={busy}
-                  className="mt-2 w-full rounded-lg bg-slate-950/70 border border-slate-700 p-2 text-xs text-slate-200"
-                />
-              </details>
-            )}
-          </form>
-          <ReferenceSceneManager
-            showManualPlacement={insertionMode === 'cutout'}
-            activeScene={activeScene}
-            onSceneSelect={setActiveScene}
-            settings={settings}
-            onSettingsChange={setSettings}
-            disabled={busy}
-          />
-        </section>
+      <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[17rem_minmax(0,1fr)_23rem] lg:overflow-hidden">
+        <PhotoRail
+          images={images}
+          activeId={activeId}
+          sceneSourceId={sceneSourceId}
+          colourRefId={gradeRefId}
+          busy={busy}
+          onSelect={setActiveId}
+          onRemove={removeImage}
+          onAdd={() => fileInputRef.current?.click()}
+          onClear={clearQueue}
+          onLoadSamples={handleLoadSampleFurniture}
+          onDropFiles={files => void addFiles(files)}
+          isStale={isStale}
+        />
 
-        {/* Left Column: Furniture Queue & Batches */}
-        <div className="lg:col-span-3 space-y-5">
-          <div className="bg-slate-900/60 rounded-3xl border border-slate-800 p-5 shadow-xl space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="text-xs font-bold text-slate-300 uppercase tracking-wider">
-                  Furniture Queue
-                </h2>
-                <p className="text-[10px] text-slate-500">
-                  {images.length} item{images.length === 1 ? '' : 's'} loaded
-                </p>
-              </div>
-              {images.length > 0 && (
-                <button
-                  onClick={clearQueue}
-                  className="text-[10px] text-slate-500 hover:text-red-400 font-semibold transition-colors"
-                >
-                  Clear All
-                </button>
-              )}
-            </div>
-
-            {/* Queue items list */}
-            <div className="space-y-2.5 max-h-[55vh] overflow-y-auto pr-1">
-              {images.map(img => (
-                <div
-                  key={img.id}
-                  onClick={() => setActiveId(img.id)}
-                  className={`w-full group relative flex items-center gap-3 p-2 rounded-2xl border transition-all cursor-pointer ${
-                    activeId === img.id 
-                      ? 'border-blue-500 bg-blue-500/10 ring-2 ring-blue-500/20' 
-                      : 'border-slate-800 bg-slate-950/40 hover:border-slate-700 hover:bg-slate-900/60'
-                  }`}
-                >
-                  <div className="w-14 h-14 rounded-xl overflow-hidden bg-slate-950 flex-shrink-0 border border-slate-800">
-                    <img 
-                      src={img.resultUrl || img.previewUrl} 
-                      className="w-full h-full object-cover" 
-                      alt="Furniture item" 
-                    />
-                  </div>
-
-                  <div className="flex-1 min-w-0 pr-2">
-                    <p className="text-xs font-semibold text-slate-200 truncate">
-                      {img.file.name}
-                    </p>
-                    {img.longEdge !== undefined && img.longEdge < 2400 && (
-                      <p className="text-[9px] text-amber-300" title="The model keeps the detail it is given. A full-size camera original gives sharper grain and edges.">
-                        Small photo ({img.longEdge}px). Use the camera original for sharper results.
-                      </p>
-                    )}
-                    <div className="flex items-center gap-1.5 mt-1">
-                      {img.status === 'completed' && (
-                        <span className="text-[9px] font-bold text-green-400 flex items-center gap-1">
-                          <i className="fa-solid fa-circle-check text-[8px]"></i>
-                          Composited {img.processingTimeMs ? `(${(img.processingTimeMs / 1000).toFixed(1)}s)` : ''}
-                        </span>
-                      )}
-                      {img.status === 'processing' && (
-                        <span className="text-[9px] font-bold text-blue-400 flex items-center gap-1">
-                          <i className="fa-solid fa-spinner fa-spin text-[8px]"></i> Inserting...
-                        </span>
-                      )}
-                      {img.status === 'error' && (
-                        <span className="text-[9px] font-bold text-red-400 flex items-center gap-1">
-                          <i className="fa-solid fa-triangle-exclamation text-[8px]"></i> Failed
-                        </span>
-                      )}
-                      {img.status === 'idle' && (
-                        <span className="text-[9px] text-slate-500 font-medium">
-                          Ready for scene
-                        </span>
-                      )}
+        <StageViewer
+          item={activeImage ?? null}
+          stage={viewStage}
+          onStage={setViewStage}
+          stale={activeStale}
+          progress={progress}
+          busy={busy}
+          primaryLabel={primaryLabel}
+          primaryDisabled={!currentKey || !activeImage || busy}
+          onPrimary={runPrimary}
+          onRegenerateBackground={() => activeImage && void regenerateBackground(activeImage.id)}
+          onDownload={() => activeImage && downloadImages([activeImage])}
+          downloadLabel={exporting ? 'Preparing…' : saveFullSize && saveWebSize ? 'Download full and web' : 'Download photo'}
+          canDownload={canDownload}
+          onAdd={() => fileInputRef.current?.click()}
+          onDropFiles={files => void addFiles(files)}
+          footer={activeImage?.resultUrl && !activeStale && insertionMode === 'nano' && (
+            <>
+              {(['original', 'current', 'hybrid'] as const).map(other => {
+                const saved = activeImage.versions?.[other];
+                if (other === engine || !saved?.resultUrl || saved.compositionKey !== currentKey) return null;
+                return (
+                  <details key={other} className="text-sm text-neutral-300">
+                    <summary className="cursor-pointer">Compare {engineNames[engine]} with {engineNames[other]}</summary>
+                    <div className="mt-2 grid grid-cols-2 gap-2">
+                      {([[engineNames[engine], activeImage.resultUrl, activeImage.model], [engineNames[other], saved.resultUrl, saved.model]] as const).map(([name, url, model]) => (
+                        <figure key={name} className="space-y-1">
+                          <img src={url ?? ''} alt={name} className="w-full rounded" />
+                          <figcaption className="text-xs text-neutral-400">{name}, {model}</figcaption>
+                        </figure>
+                      ))}
                     </div>
-                  </div>
-
-                  <button
-                    onClick={(e) => removeImage(img.id, e)}
-                    className="opacity-0 group-hover:opacity-100 p-1.5 text-slate-500 hover:text-red-400 transition-opacity"
-                    title="Remove item"
-                  >
-                    <i className="fa-solid fa-trash-can text-xs"></i>
-                  </button>
-                </div>
-              ))}
-
-              {images.length === 0 && (
-                <div className="aspect-square rounded-2xl border-2 border-dashed border-slate-800/80 bg-slate-950/30 flex flex-col items-center justify-center text-slate-500 gap-3 p-6 text-center">
-                  <div className="w-12 h-12 rounded-2xl bg-slate-800/40 flex items-center justify-center text-slate-600">
-                    <i className="fa-solid fa-chair text-xl"></i>
-                  </div>
-                  <div>
-                    <span className="text-xs font-bold text-slate-300 block mb-1">Queue Empty</span>
-                    <span className="text-[10px] text-slate-500 leading-tight block">
-                      Import chairs, sofas, tables or test sample furniture
-                    </span>
-                  </div>
-                  <button
-                    onClick={handleLoadSampleFurniture}
-                    className="px-3 py-1.5 bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/30 text-blue-300 rounded-xl text-[10px] font-bold transition-all flex items-center gap-1.5"
-                  >
-                    <i className="fa-solid fa-wand-sparkles text-[9px]"></i> Load 3 Samples
-                  </button>
-                </div>
+                  </details>
+                );
+              })}
+              {!activeImage.stages && (
+                <p className="text-xs text-neutral-500">No stages for this photo: they are made by the Original and Faster engines when no furniture angle or location photo is used.</p>
               )}
-            </div>
+            </>
+          )}
+        />
 
-            {images.length > 0 && (
-              <button
-                onClick={handleLoadSampleFurniture}
-                className="w-full py-2 bg-slate-800/60 hover:bg-slate-800 text-slate-400 hover:text-slate-200 rounded-xl text-[10px] font-bold transition-all border border-slate-800 flex items-center justify-center gap-1.5"
-              >
-                <i className="fa-solid fa-plus text-[9px]"></i> Add Sample Armchairs
-              </button>
+        <aside aria-label="Settings" className="flex min-h-0 flex-col border-l border-neutral-800">
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            {actionError && (
+              <p role="alert" className="border-b border-neutral-800 bg-red-950/40 px-5 py-3 text-sm text-red-200">{actionError}</p>
             )}
-          </div>
-        </div>
 
-        {/* Center Column: Interactive Visual Compositor & Inspector */}
-        <div className="lg:col-span-5 space-y-6">
-          {activeImage?.resultUrl && activeImage.compositionKey === currentKey && insertionMode === 'nano' &&
-            (['original', 'current', 'hybrid'] as const).map(other => {
-              const saved = activeImage.versions?.[other];
-              if (!saved?.resultUrl || saved.compositionKey !== currentKey) return null;
-              const names = { original: 'Original (Pro)', current: 'Previous', hybrid: 'Original instructions on Nano Banana 2.1' };
-              return <details key={other} className="rounded-xl border border-slate-700 p-3 text-sm">
-                <summary className="cursor-pointer">Compare {names[engine]} with {names[other]}</summary>
-                <div className="mt-3 grid grid-cols-2 gap-2">
-                  {[[names[engine], activeImage.resultUrl, activeImage.model], [names[other], saved.resultUrl, saved.model]].map(([name,url,model]) =>
-                    <figure key={name}><img src={url} alt={name}/><figcaption>{name} · {model}</figcaption></figure>)}
+            <Section title="Scene" aside={activeScene ? 'Ready' : undefined}>
+              <form className="space-y-3" onSubmit={event => {
+                event.preventDefault();
+                if (prompt.trim() || inspired) void runSceneAction([], true);
+              }}>
+                <Field label="Describe the setting"
+                  hint={!activeScene && insertionMode === 'nano' && (sceneFirst
+                    ? 'Select your widest photo, then create the scene. Only the background of that real photo is replaced, and its garden is then described to every other photo so each gets it from its own angle.'
+                    : 'Generate a scene, or choose a location photo below. Furniture is then placed into it.')}>
+                  <textarea id="scene-description" value={prompt} onChange={event => setPrompt(event.target.value)}
+                    disabled={busy} rows={4} className={inputClass}
+                    placeholder="A walled cottage garden in June: mown lawn, deep herbaceous borders with foxgloves and roses, a mellow brick wall behind" />
+                </Field>
+                <Button type="submit" variant={activeScene ? 'secondary' : 'primary'} className="w-full"
+                  disabled={busy || (!prompt.trim() && !inspired) || (sceneFirst && images.length === 0)}>
+                  {busy && progress === 'Generating background…' ? 'Creating the scene…'
+                    : sceneFirst ? (activeScene ? 'Create a new scene from the selected photo' : 'Create scene from the selected photo')
+                    : inspired ? 'Create a new background from this photo' : activeScene ? 'Generate another scene' : 'Generate scene'}
+                </Button>
+                {sceneFirst && images.length === 0 && <p className="text-xs text-neutral-500">Add a photo first: the scene is built from one of your photos.</p>}
+              </form>
+
+              {activeScene && (
+                <figure className="space-y-2">
+                  <img src={activeScene.previewUrl} alt={`Scene: ${activeScene.title}`} className="w-full rounded" />
+                  <figcaption className="flex items-baseline justify-between gap-2 text-xs text-neutral-400">
+                    <span className="truncate text-neutral-200">{activeScene.title}</span>
+                    {activeScene.model && <span>{activeScene.model}</span>}
+                  </figcaption>
+                </figure>
+              )}
+              {activeScene && insertionMode === 'nano' && (
+                <Toggle checked={inspired} disabled={busy} onChange={setUseInspiration}
+                  label="Use this scene only as inspiration"
+                  description="Each photo gets a fresh view in the same spirit, instead of this exact garden." />
+              )}
+              {activeScene?.sceneText && !inspired && (
+                <Field label="Garden description sent with every photo"
+                  hint="Written from the scene photo. Edit it to change what every other photo gets.">
+                  <textarea value={activeScene.sceneText} rows={7} disabled={busy} className={`${inputClass} text-xs leading-relaxed`}
+                    onChange={event => setActiveScene({ ...activeScene, sceneText: event.target.value })} />
+                </Field>
+              )}
+              <details className="text-sm">
+                <summary className="cursor-pointer text-neutral-300">Location photos and preset scenes</summary>
+                <div className="pt-3">
+                  <ReferenceSceneManager
+                    showManualPlacement={insertionMode === 'cutout'}
+                    activeScene={activeScene}
+                    onSceneSelect={setActiveScene}
+                    settings={settings}
+                    onSettingsChange={setSettings}
+                    disabled={busy}
+                  />
                 </div>
-              </details>;
-            })}
-          <ImageViewer
-            onDownload={() => activeImage && downloadImages([activeImage])}
-            canDownload={canDownload}
-            downloadLabel={exporting ? 'Preparing downloads…' : saveFullSize && saveWebSize ? 'Download both sizes' : 'Download image'}
-            activeImage={activeImage?.resultUrl && activeImage.compositionKey !== currentKey
-              ? { ...activeImage, status: 'idle', resultUrl: null }
-              : activeImage || null}
-            activeScene={activeScene && activeImage?.compositionKey === currentKey && activeImage.backgroundUrl
-              ? { ...activeScene, previewUrl: activeImage.backgroundUrl }
-              : activeScene}
-            onRetry={() => activeImage && runSceneAction([activeImage])}
-            onSelectPrompt={() => {}}
-            onUploadClick={() => fileInputRef.current?.click()}
-          />
-          {activeImage && (
-            <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400">
-              {insertionMode === 'cutout' && <button type="button" disabled={busy} onClick={() => cutoutInputRef.current?.click()}
-                className="rounded-lg border border-slate-700 px-3 py-2 disabled:opacity-40">
-                Use transparent PNG cutout
-              </button>}
-              {insertionMode === 'cutout' && activeImage.cutoutFile && <span>{activeImage.cutoutFile.name}</span>}
-              {activeImage.resultUrl && activeImage.compositionKey !== currentKey &&
-                <span>Previous settings. Run again to update this image.</span>}
-            </div>
-          )}
-          {activeImage?.stages && activeImage.status === 'completed' && (
-            <StageInspector
-              item={activeImage}
-              stages={activeImage.stages}
-              isReference={gradeRefId === activeImage.id}
-              gradeStrength={gradeStrength}
-              busy={busy}
-              onSettings={change => changeStageSettings(activeImage.id, change)}
-              onApplyToAll={() => activeImage.stages && applyStageSettingsToAll(activeImage.stages.settings)}
-              onRegenerate={() => void regenerateBackground(activeImage.id)}
-              onUseAsReference={() => setColourReference(activeImage.id)}
-              onGradeStrength={changeGradeStrength}
-            />
-          )}
-          {activeImage?.status === 'completed' && !activeImage.stages && insertionMode === 'nano' && (
-            <p className="text-xs text-slate-500">Stages are shown for the Original and Faster engines when no furniture angle change or location photo is used.</p>
-          )}
-        </div>
+              </details>
+            </Section>
 
-        {/* Right Column: Designed Reference Scene & Placement Controls */}
-        <div className="lg:col-span-4 space-y-6">
-          {/* Placement, Depth & Speed Controls */}
-          <PlacementControls
-            showManualPlacement={insertionMode === 'cutout'}
-            settings={settings}
-            onSettingsChange={setSettings}
-            disabled={busy}
-          />
-
-          <div className="space-y-3">
-            <label className="block text-xs font-semibold text-slate-300">
-              Insertion method
-              <select value={insertionMode} disabled={busy}
-                onChange={event => switchMethod(event.target.value === 'cutout' ? 'cutout' : engine)}
-                className="mt-2 block w-full rounded-xl border border-slate-700 bg-slate-950 p-2 text-xs">
-                <option value="nano">Nano Banana scene insertion</option>
-                <option value="cutout">Exact cutout</option>
-              </select>
-            </label>
-            {insertionMode === 'nano' && <>
-              <label className="block text-xs font-semibold text-slate-300">
-                Generation engine
-                <select value={engine} disabled={busy} onChange={e => switchMethod(e.target.value as Engine)}
-                  className="mt-2 block w-full rounded-xl border border-slate-700 bg-slate-950 p-2 text-xs">
-                  <option value="original">Original · Nano Banana Pro · recommended</option>
-                  <option value="current">Previous · detailed instructions and review</option>
-                  <option value="hybrid">Faster · original instructions on Nano Banana 2.1</option>
+            <Section title="Generate" aside={engineNames[insertionMode === 'cutout' ? 'current' : engine] && (insertionMode === 'cutout' ? 'Exact cutout' : engineNames[engine])}>
+              <Field label="Method">
+                <select value={insertionMode === 'cutout' ? 'cutout' : engine} disabled={busy} className={inputClass}
+                  onChange={event => switchMethod(event.target.value as Engine | 'cutout')}>
+                  <option value="original">Original: Nano Banana Pro (recommended)</option>
+                  <option value="hybrid">Faster: same method on Nano Banana 2.1</option>
+                  <option value="current">Previous: detailed instructions with a review pass</option>
+                  <option value="cutout">Exact cutout on a generated background</option>
                 </select>
-              </label>
-              <p className="text-xs text-slate-400">Keep the same scene and generate once with each engine to compare. Switch here to view or download each result until you reload. Each generation uses API credit.</p>
-              {engine !== 'current' && <p className="text-xs text-slate-400">One request per photo. Only the background of your real photo is replaced.</p>}
-              {activeScene?.model && <p className="text-xs text-slate-400">Scene model · {activeScene.model}</p>}
-              {activeImage?.resultUrl && <p className="text-xs text-slate-300">Photo model · {activeImage.model}
-                {engine === 'original' && activeImage.model === 'gemini-nano-banana-2.1' && ' (Nano Banana Pro unavailable, original instructions retained)'}</p>}
-            </>}
-            {insertionMode === 'nano' && (
-              <label className="block text-xs font-semibold text-slate-300">
-                Change furniture angle (optional)
-                <input value={orientation} onChange={event => setOrientation(event.target.value)}
-                  disabled={busy} maxLength={500} placeholder="Automatic · stay close to the source angle"
-                  className="mt-2 block w-full rounded-xl border border-slate-700 bg-slate-950 p-2 text-xs" />
-                {orientation.trim() && engine !== 'current' && <span className="mt-1 block text-[11px] font-normal text-amber-300">Changing the angle means the model redraws the furniture, so the photo cannot be locked.</span>}
-              </label>
+              </Field>
+              <PlacementControls
+                showManualPlacement={insertionMode === 'cutout'}
+                settings={settings}
+                onSettingsChange={setSettings}
+                disabled={busy}
+              />
+              {insertionMode === 'nano' && (
+                <Field label="Change the furniture angle (optional)"
+                  hint={orientation.trim() && engine !== 'current'
+                    ? 'With an angle change the model redraws the furniture, so this photo will have no stages.'
+                    : 'Leave empty to keep each photo\'s own angle.'}>
+                  <input value={orientation} onChange={event => setOrientation(event.target.value)}
+                    disabled={busy} maxLength={500} placeholder="For example: seen slightly more from the left" className={inputClass} />
+                </Field>
+              )}
+              {sceneFirst && (
+                <Toggle checked={keepRealGround} disabled={busy} onChange={setKeepRealGround}
+                  label="Keep the real lawn or paving exactly"
+                  description="Off: the model recreates a well-kept version of your ground. On: your real ground and shadows are kept, for photos where they already look good." />
+              )}
+              {!direct && !(sceneFirst && activeScene?.sceneText && !inspired) && (
+                <Field label="Batch backgrounds">
+                  <select value={varyViewpoints ? 'varied' : 'identical'} disabled={busy} className={inputClass}
+                    onChange={event => setVaryViewpoints(event.target.value === 'varied')}>
+                    <option value="varied">{sceneFirst ? 'Let each photo\'s angle show more of the garden' : 'Different spots in the same garden'}</option>
+                    <option value="identical">{inspired ? 'Follow my instructions for every photo' : insertionMode === 'nano' ? 'Use the approved garden view' : 'Identical background'}</option>
+                  </select>
+                </Field>
+              )}
+              {activeImage?.model && engine === 'original' && activeImage.model === 'gemini-nano-banana-2.1' && (
+                <p className="text-xs text-amber-300/90">Nano Banana Pro was unavailable for this photo, so Nano Banana 2.1 was used.</p>
+              )}
+              {insertionMode === 'cutout' && activeImage && (
+                <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-400">
+                  <Button disabled={busy} onClick={() => cutoutInputRef.current?.click()}>Use my own transparent PNG cutout</Button>
+                  {activeImage.cutoutFile && <span>{activeImage.cutoutFile.name}</span>}
+                </div>
+              )}
+            </Section>
+
+            {activeImage?.stages && activeImage.status === 'completed' && (
+              <Section title="Adjust this photo" aside="No API cost">
+                <AdjustPanel
+                  stages={activeImage.stages}
+                  isReference={gradeRefId === activeImage.id}
+                  gradeStrength={gradeStrength}
+                  busy={busy}
+                  onSettings={change => changeStageSettings(activeImage.id, change)}
+                  onShowStage={setViewStage}
+                  onApplyToAll={() => activeImage.stages && applyStageSettingsToAll(activeImage.stages.settings)}
+                  onReset={() => changeStageSettings(activeImage.id, { ...DEFAULT_STAGE_SETTINGS })}
+                  onUseAsReference={() => setColourReference(activeImage.id)}
+                  onGradeStrength={changeGradeStrength}
+                />
+              </Section>
             )}
-            {insertionMode === 'nano' && engine !== 'current' && (
-              <label className="flex items-start gap-2 text-xs text-slate-300">
-                <input type="checkbox" checked={keepRealGround} disabled={busy}
-                  onChange={event => setKeepRealGround(event.target.checked)} className="mt-0.5" />
-                <span><strong className="text-slate-200">Keep the real lawn or paving exactly as photographed</strong>. Off (recommended): the furniture stays exactly as photographed and the model recreates a well-kept version of your ground, guided by the real one. On: the real ground and its shadows are kept too, for photos where the ground already looks good. Slower the first time.</span>
-              </label>
-            )}
-            {!direct && <>
-            <label className="block text-xs font-semibold text-slate-300">
-              Batch backgrounds
-              <select value={varyViewpoints ? 'varied' : 'identical'} disabled={busy}
-                onChange={event => setVaryViewpoints(event.target.value === 'varied')}
-                className="mt-2 block w-full rounded-xl border border-slate-700 bg-slate-950 p-2 text-xs">
-                <option value="varied">{insertionMode === 'nano' && engine !== 'current' ? 'Let each photo\'s angle show more of the garden' : 'Different spots in the same garden'}</option>
-                <option value="identical">{inspired ? 'Follow my instructions for every photo' : insertionMode === 'nano' ? 'Use approved garden view' : 'Identical background'}</option>
-              </select>
-            </label>
-            <p className="text-xs text-slate-400">
-              {insertionMode === 'nano' && engine !== 'current' && !inspired
-                ? (activeScene?.sceneText ? 'Each photo gets this garden built for its own camera angle, so the perspective always matches.' : varyViewpoints ? 'Each photo keeps its own camera angle and may show a neighbouring part of the same garden.' : 'Each photo keeps its own camera angle and shows the approved view of the garden.')
-                : inspired ? (varyViewpoints ? 'Every photo gets a fresh view of the same location.' : 'Each photo draws on this reference. For a shared view, create a new background above first.') : varyViewpoints ? 'The first photo uses the approved view. Later photos move to other spots in the same garden.' : (insertionMode === 'nano' ? 'Uses the same garden view as a reference for every photo.' : 'Reuses one background image across the entire batch.')}
+
+            <Section title="Export" defaultOpen={false}>
+              <Toggle checked={saveFullSize} onChange={setSaveFullSize} label="Full size" description="The finished image at full resolution." />
+              <Toggle checked={saveWebSize} onChange={setSaveWebSize} label="Web size" description="1920 pixels on the long edge, high-quality WebP." />
+              <Toggle checked={useSeoNaming} onChange={setUseSeoNaming} label="Descriptive file names" description="Names each file from what is in the photo." />
+              <div className="flex flex-wrap gap-2">
+                <Button variant="primary" disabled={!canDownload || doneCount === 0} onClick={() => downloadImages(images)}>
+                  Export {doneCount} photo{doneCount === 1 ? '' : 's'}
+                </Button>
+                <Button disabled={exporting || images.length === 0} onClick={() => void downloadTestPack()}>Download test pack</Button>
+              </div>
+              <p className="text-xs leading-relaxed text-neutral-400">
+                The test pack is one zip with every photo's original and stages, plus the settings and text sent to the model.
+              </p>
+            </Section>
+          </div>
+
+          <div className="shrink-0 space-y-2 border-t border-neutral-800 bg-neutral-900 px-5 py-4">
+            <Button variant="primary" className="w-full py-3" disabled={!currentKey || pendingCount === 0 || busy}
+              onClick={handleBulkGenerate}>
+              {busy ? 'Working…' : `${direct ? 'Create individual photos' : 'Place furniture in the scene'} (${pendingCount})`}
+            </Button>
+            <p className="text-xs text-neutral-400">
+              {busy ? (progress || 'Working…')
+                : !currentKey ? (sceneFirst ? 'Describe a setting and create the scene first, or describe a setting to create individual photos.' : 'Choose or generate a scene first.')
+                : pendingCount === 0 ? 'Every photo is up to date with these settings.'
+                : `${pendingCount} photo${pendingCount === 1 ? '' : 's'} to do. Three run at a time.`}
             </p>
-
-            </>}
           </div>
-
-          {/* Export Preferences */}
-          <div className="bg-slate-900/70 border border-slate-800 rounded-3xl p-5 space-y-3.5 shadow-xl">
-            <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-              Export Preferences
-            </label>
-            
-            <div className="grid grid-cols-3 gap-2">
-              <button
-                type="button"
-                onClick={() => setSaveFullSize(!saveFullSize)}
-                className={`p-2.5 rounded-xl border text-left transition-all ${
-                  saveFullSize ? 'bg-blue-600/20 border-blue-500 text-blue-200' : 'bg-slate-950/60 border-slate-800 text-slate-400'
-                }`}
-              >
-                <div className="flex items-center justify-between mb-1">
-                  <span className="text-[10px] font-bold">Full Res</span>
-                  {saveFullSize && <i className="fa-solid fa-check text-[9px] text-blue-400"></i>}
-                </div>
-                <span className="text-[8px] text-slate-500 block">Optimised file</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setSaveWebSize(!saveWebSize)}
-                className={`p-2.5 rounded-xl border text-left transition-all ${
-                  saveWebSize ? 'bg-blue-600/20 border-blue-500 text-blue-200' : 'bg-slate-950/60 border-slate-800 text-slate-400'
-                }`}
-              >
-                <div className="flex items-center justify-between mb-1">
-                  <span className="text-[10px] font-bold">Web 1080p</span>
-                  {saveWebSize && <i className="fa-solid fa-check text-[9px] text-blue-400"></i>}
-                </div>
-                <span className="text-[8px] text-slate-500 block">Up to 1920 × 1080</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setUseSeoNaming(!useSeoNaming)}
-                className={`p-2.5 rounded-xl border text-left transition-all ${
-                  useSeoNaming ? 'bg-blue-600/20 border-blue-500 text-blue-200' : 'bg-slate-950/60 border-slate-800 text-slate-400'
-                }`}
-              >
-                <div className="flex items-center justify-between mb-1">
-                  <span className="text-[10px] font-bold">SEO Slugs</span>
-                  {useSeoNaming && <i className="fa-solid fa-check text-[9px] text-blue-400"></i>}
-                </div>
-                <span className="text-[8px] text-slate-500 block">Keyword Named</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Action Execution Buttons */}
-          <div className="space-y-3">
-            <button
-              disabled={!currentKey || !activeImage || busy}
-              onClick={() => activeImage && (activeImage.id === activeScene?.sourceItemId && insertionMode === 'nano'
-                ? runSceneAction([], true) : runSceneAction([activeImage]))}
-              className="w-full py-4 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed rounded-2xl font-bold transition-all shadow-xl shadow-blue-500/20 flex items-center justify-center gap-2.5 text-sm text-white"
-            >
-              {activeImage?.status === 'processing' ? (
-                <>
-                  <i className="fa-solid fa-spinner fa-spin"></i>
-                  <span>{progress}</span>
-                </>
-              ) : (
-                <>
-                  <i className="fa-solid fa-wand-magic-sparkles text-blue-200"></i>
-                  <span>{direct ? 'Create photo from description'
-                    : activeImage?.id === activeScene?.sourceItemId && insertionMode === 'nano' ? 'Recreate scene from this photo'
-                    : 'Insert Active Item into Scene'}</span>
-                </>
-              )}
-            </button>
-            
-            <button
-              disabled={!currentKey || pendingCount === 0 || busy}
-              onClick={handleBulkGenerate}
-              className="w-full py-3.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed rounded-2xl font-bold transition-all border border-slate-700 flex items-center justify-center gap-2 text-xs text-slate-200"
-            >
-              {busy ? (
-                <>
-                  <i className="fa-solid fa-spinner fa-spin"></i>
-                  <span role="status">{progress}</span>
-                </>
-              ) : (
-                <>
-                  <i className="fa-solid fa-layer-group text-blue-400"></i>
-                  <span>{direct ? 'Create individual photos' : 'Place furniture in shared scene'} ({pendingCount})</span>
-                </>
-              )}
-            </button>
-          </div>
-        </div>
-      </main>
+        </aside>
+      </div>
 
       <input type="file" ref={cutoutInputRef} onChange={handleCutoutUpload} accept="image/png" className="hidden" />
-      <input
-        type="file"
-        ref={fileInputRef}
-        onChange={handleFileChange}
-        multiple
-        accept="image/*"
-        className="hidden"
-      />
+      <input type="file" ref={fileInputRef} onChange={handleFileChange} multiple accept="image/*" className="hidden" />
     </div>
   );
 };
