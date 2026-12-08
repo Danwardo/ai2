@@ -9,7 +9,7 @@
     "build": "vite build",
     "lint": "tsc --noEmit",
     "preview": "vite preview",
-    "test": "node --experimental-strip-types --test tests/prompts.test.mjs",
+    "test": "node --experimental-strip-types --test tests/prompts.test.mjs tests/colour.test.mjs",
     "batch-test": "tsx scripts/batch-test.ts"
   },
   "dependencies": {

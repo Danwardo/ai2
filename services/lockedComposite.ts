@@ -171,7 +171,7 @@ function scoreAgainst(analysis: PhotoAnalysis, generated: HTMLImageElement) {
 }
 
 /** Puts the real ground and furniture back over the model's result ("keep the real ground" mode). */
-export async function compositeLocked(analysis: PhotoAnalysis, generatedUrl: string, keepGround: boolean) {
+export async function compositeLocked(analysis: PhotoAnalysis, generatedUrl: string, keepGround: boolean, withFurniture = true) {
   const generated = await loadImage(generatedUrl);
   const { image, frame } = analysis;
   const originalLong = Math.max(image.naturalWidth, image.naturalHeight);
@@ -199,9 +199,11 @@ export async function compositeLocked(analysis: PhotoAnalysis, generatedUrl: str
     out.context.drawImage(layer.canvas, 0, 0);
   }
 
-  // Furniture last, from the full-resolution cutout, for crisp edges.
-  const fs = width / frame.width;
-  out.context.drawImage(frame.canvas, frame.left * fs, frame.top * fs, frame.canvas.width * fs, frame.canvas.height * fs);
+  // Furniture last, from the full-resolution cutout, for crisp edges. The staged pipeline adds it itself.
+  if (withFurniture) {
+    const fs = width / frame.width;
+    out.context.drawImage(frame.canvas, frame.left * fs, frame.top * fs, frame.canvas.width * fs, frame.canvas.height * fs);
+  }
 
   return { dataUrl: out.canvas.toDataURL('image/jpeg', 0.95), score, aligned: score >= ALIGNMENT_THRESHOLD };
 }

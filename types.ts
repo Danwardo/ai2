@@ -1,9 +1,30 @@
+import type { StageSettings, GradeStats } from './services/colourLogic';
+
 export type ProcessStatus = 'idle' | 'processing' | 'completed' | 'error';
 
 export type SupportedAspectRatio = "1:1" | "3:2" | "2:3" | "3:4" | "4:3" | "4:5" | "5:4" | "9:16" | "16:9";
 
 export type Engine = 'original' | 'hybrid' | 'current';
-export type PhotoResult = Pick<ImageItem, 'status' | 'resultUrl' | 'seoKeywords' | 'processingTimeMs' | 'compositionKey' | 'backgroundUrl' | 'error' | 'model'>;
+export type PhotoResult = Pick<ImageItem, 'status' | 'resultUrl' | 'seoKeywords' | 'processingTimeMs' | 'compositionKey' | 'backgroundUrl' | 'error' | 'model' | 'stages'>;
+
+/** Everything needed to show and re-render the stages of one photo without another model call. */
+export interface PhotoStages {
+  /** Stage 2: what the real furniture is placed on. */
+  backgroundUrl: string;
+  /** Nano Banana's full result; its furniture shows how the scene lights the real furniture. */
+  modelUrl: string;
+  /** The setting text sent to the model, reused by "Regenerate background". */
+  setting: string;
+  keepGround: boolean;
+  /** How well the model's result lined up with the photo (0-1). */
+  score: number;
+  settings: StageSettings;
+  cutoutUrl: string;
+  colourUrl: string;
+  edgesUrl: string;
+  finalUrl: string;
+  stats: GradeStats;
+}
 export interface ImageItem {
   model?: string;
   versions?: Partial<Record<Engine | 'cutout', PhotoResult>>;
@@ -19,6 +40,8 @@ export interface ImageItem {
   cutoutFile?: File;
   /** Longest side of the uploaded photo in pixels. */
   longEdge?: number;
+  /** The stages behind resultUrl, when it was made by the staged pipeline. */
+  stages?: PhotoStages;
   compositionKey?: string;
   backgroundUrl?: string;
 }

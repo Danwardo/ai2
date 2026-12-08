@@ -12,10 +12,13 @@ import {
   generateSeoKeywords 
 } from './services/geminiService';
 import { encodeCatalogueImage, imageFileExtension, generateSeoFilename, resizeImageToMax, urlToBase64 } from './services/imageProcessor';
-import { ImageItem, ReferenceScene, InsertionSettings } from './types';
+import { PhotoStages, ImageItem, ReferenceScene, InsertionSettings } from './types';
 import { composeFurniture, getFurnitureCutout } from './services/furnitureCompositor';
 import { analysePhoto, makeFillSource, compositeLocked, alignmentScore } from './services/lockedComposite';
 import { ALIGNMENT_THRESHOLD } from './services/maskLogic';
+import { renderStages } from './services/stagedComposite';
+import { DEFAULT_STAGE_SETTINGS, type StageSettings } from './services/colourLogic';
+import StageInspector from './components/StageInspector';
 
 const SAMPLE_FURNITURE_URLS = [
   {
@@ -51,6 +54,17 @@ function gardenSpot(index: number) {
 const App: React.FC = () => {
   const [images, setImages] = useState<ImageItem[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
+  // Latest images for async stage re-renders, which outlive the render that started them.
+  const imagesRef = useRef<ImageItem[]>([]);
+  imagesRef.current = images;
+  // Stage settings for new photos, and the batch colour reference (stage 5).
+  const [stageDefaults, setStageDefaults] = useState<StageSettings>(DEFAULT_STAGE_SETTINGS);
+  const [gradeRefId, setGradeRefId] = useState<string | null>(null);
+  const gradeRefRef = useRef<string | null>(null);
+  const [gradeStrength, setGradeStrength] = useState(60);
+  const gradeStrengthRef = useRef(60);
+  const restageVersions = useRef(new Map<string, number>());
+  const restageTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const [prompt, setPrompt] = useState<string>('');
   
   // Reference Scene state
@@ -72,8 +86,8 @@ const App: React.FC = () => {
   const switchMethod = (next: Engine | 'cutout') => {
     if (busy || next === selected) return;
     setImages(items => items.map(item => {
-      const { status, resultUrl, seoKeywords, processingTimeMs, compositionKey, backgroundUrl, error, model, versions, ...source } = item;
-      const saved = { status, resultUrl, seoKeywords, processingTimeMs, compositionKey, backgroundUrl, error, model };
+      const { status, resultUrl, seoKeywords, processingTimeMs, compositionKey, backgroundUrl, error, model, stages, versions, ...source } = item;
+      const saved = { status, resultUrl, seoKeywords, processingTimeMs, compositionKey, backgroundUrl, error, model, stages };
       return { ...source, ...(versions?.[next] ?? { status: 'idle' as const, resultUrl: null }),
         versions: { ...versions, [selected]: saved, [next]: undefined } };
     }));
@@ -190,18 +204,34 @@ const App: React.FC = () => {
     });
   };
 
-  // The app decides what stays: real furniture and ground are kept, only the area behind them is sent to
-  // the model as flat grey to fill, and the real pixels are put back afterwards. Framing, angle, lawn and
-  // shadows therefore always come from the photo. A result that no longer lines up is retried once.
+  // ---- Staged pipeline -------------------------------------------------------------------------
+  // 1 Cutout (real furniture, in the browser)  2 Background (Nano Banana, one request)
+  // 3 Colour cast  4 Edges and shadows  5 Batch colour  (all in the browser, re-rendered on any change)
   const canLock = insertionMode === 'nano' && engine !== 'current' && !orientation.trim();
-  const lockedPhoto = async (item: ImageItem, setting: string, onModel: (model: string) => void) => {
-    // Default: the model recreates the ground and background from the whole real photo while the
-    // furniture cutout runs alongside it. With "keep real ground", the real ground is kept too and only
-    // the backdrop is blanked for the model to fill.
-    const analysisPending = analysePhoto(item.file, item.previewUrl, keepRealGround);
+
+  const gradeFor = (id: string) => {
+    const refId = gradeRefRef.current;
+    if (!refId || refId === id || gradeStrengthRef.current <= 0) return null;
+    const reference = imagesRef.current.find(img => img.id === refId)?.stages?.stats;
+    return reference ? { reference, strength: gradeStrengthRef.current } : null;
+  };
+
+  const renderPhotoStages = async (item: ImageItem,
+    base: Pick<PhotoStages, 'backgroundUrl' | 'modelUrl' | 'setting' | 'keepGround' | 'score'>, stageSettings: StageSettings,
+  ): Promise<PhotoStages> => {
+    const analysis = await analysePhoto(item.file, item.previewUrl, base.keepGround);
+    const rendered = await renderStages(analysis, base.backgroundUrl, base.modelUrl, stageSettings, gradeFor(item.id));
+    return { ...base, settings: stageSettings, ...rendered };
+  };
+
+  const lockedPhoto = async (item: ImageItem, setting: string, onModel: (model: string) => void,
+    stageSettings: StageSettings = stageDefaults, keepGround = keepRealGround,
+  ): Promise<{ resultUrl: string; stages?: PhotoStages }> => {
+    // Stage 1 (the cutout) runs in the browser while Nano Banana works on stage 2.
+    const analysisPending = analysePhoto(item.file, item.previewUrl, keepGround);
     analysisPending.catch(() => undefined);
-    const source = keepRealGround ? makeFillSource(await analysisPending) : await prepareSource(item);
-    const request = keepRealGround
+    const source = keepGround ? makeFillSource(await analysisPending) : await prepareSource(item);
+    const request = keepGround
       ? { source, aspectRatio: item.aspectRatio, fill: true }
       : { source, aspectRatio: item.aspectRatio, refreshGround: true };
     let score = 0;
@@ -211,23 +241,119 @@ const App: React.FC = () => {
       try {
         analysis = await analysisPending;
       } catch (error) {
-        // Without a cutout the alignment cannot be checked; the model's own result is still usable.
+        // Without a cutout there are no stages; the model's own result is still usable.
         console.error('Furniture cutout failed; using the model result as is.', error);
-        return generated;
+        return { resultUrl: generated };
       }
-      if (keepRealGround) {
-        const result = await compositeLocked(analysis, generated, true);
-        if (result.aligned) return result.dataUrl;
-        score = result.score;
-      } else {
-        // Use the model's own image: its furniture is faithful and already lit and shadowed for the new
-        // garden. Pasting the cutout back brought old lighting and fringes of the old background.
-        score = await alignmentScore(analysis, generated);
-        if (score >= ALIGNMENT_THRESHOLD) return generated;
+      const background = keepGround ? await compositeLocked(analysis, generated, true, false) : null;
+      score = background ? background.score : await alignmentScore(analysis, generated);
+      if (score < ALIGNMENT_THRESHOLD) {
+        console.warn(`Background for ${item.file.name} did not line up (match ${score.toFixed(2)}); retrying.`);
+        continue;
       }
-      console.warn(`Background fill for ${item.file.name} did not line up (match ${score.toFixed(2)}); retrying.`);
+      // The first finished photo becomes the batch colour reference unless one is chosen.
+      if (!gradeRefRef.current || !imagesRef.current.some(img => img.id === gradeRefRef.current)) {
+        gradeRefRef.current = item.id;
+        setGradeRefId(item.id);
+      }
+      const stages = await renderPhotoStages(item, {
+        backgroundUrl: background ? background.dataUrl : generated, modelUrl: generated, setting, keepGround, score,
+      }, stageSettings);
+      return { resultUrl: stages.finalUrl, stages };
     }
-    throw new Error(`Nano Banana moved the photo instead of only filling the background (match ${score.toFixed(2)}). Please try this photo again.`);
+    throw new Error(`Nano Banana moved the photo instead of only changing the background (match ${score.toFixed(2)}). Please try this photo again.`);
+  };
+
+  /** Re-renders stages 3 to 5 for one photo from what is already generated. No API call. */
+  const restage = async (id: string, stageSettings?: StageSettings) => {
+    const item = imagesRef.current.find(img => img.id === id);
+    if (!item?.stages) return;
+    const version = (restageVersions.current.get(id) ?? 0) + 1;
+    restageVersions.current.set(id, version);
+    const { backgroundUrl, modelUrl, setting, keepGround, score } = item.stages;
+    try {
+      const stages = await renderPhotoStages(item, { backgroundUrl, modelUrl, setting, keepGround, score },
+        stageSettings ?? item.stages.settings);
+      if (restageVersions.current.get(id) !== version) return;
+      setImages(prev => prev.map(img => img.id === id && img.stages ? { ...img, stages, resultUrl: stages.finalUrl } : img));
+      // Keep imagesRef current for a following re-render in the same loop (e.g. after the reference).
+      imagesRef.current = imagesRef.current.map(img => img.id === id ? { ...img, stages, resultUrl: stages.finalUrl } : img);
+    } catch (error) {
+      console.error('Re-rendering the stages failed.', error);
+      setActionError(error instanceof Error ? error.message : 'Re-rendering the stages failed.');
+    }
+  };
+
+  /** The reference first, then every other photo, so stage 5 matches the latest reference. */
+  const restageAll = async (stageSettings?: StageSettings) => {
+    const ids = imagesRef.current.filter(img => img.stages).map(img => img.id);
+    const ref = gradeRefRef.current;
+    for (const id of ref && ids.includes(ref) ? [ref, ...ids.filter(i => i !== ref)] : ids) await restage(id, stageSettings);
+  };
+
+  const changeStageSettings = (id: string, change: Partial<StageSettings>) => {
+    const item = imagesRef.current.find(img => img.id === id);
+    if (!item?.stages) return;
+    const next = { ...item.stages.settings, ...change };
+    setImages(prev => prev.map(img => img.id === id && img.stages ? { ...img, stages: { ...img.stages, settings: next } } : img));
+    clearTimeout(restageTimers.current.get(id));
+    restageTimers.current.set(id, setTimeout(async () => {
+      await restage(id, next);
+      // A changed reference changes what every other photo is matched to.
+      if (id === gradeRefRef.current) {
+        for (const other of imagesRef.current) if (other.id !== id && other.stages) await restage(other.id);
+      }
+    }, 250));
+  };
+
+  const changeGradeStrength = (value: number) => {
+    setGradeStrength(value);
+    gradeStrengthRef.current = value;
+    clearTimeout(restageTimers.current.get('grade'));
+    restageTimers.current.set('grade', setTimeout(() => {
+      void (async () => {
+        for (const other of imagesRef.current) if (other.id !== gradeRefRef.current && other.stages) await restage(other.id);
+      })();
+    }, 300));
+  };
+
+  const setColourReference = (id: string) => {
+    gradeRefRef.current = id;
+    setGradeRefId(id);
+    void restageAll();
+  };
+
+  const applyStageSettingsToAll = (stageSettings: StageSettings) => {
+    setStageDefaults(stageSettings);
+    void restageAll(stageSettings);
+  };
+
+  /** Stage 2 again for one photo: a new Nano Banana request, keeping that photo's stage settings. */
+  const regenerateBackground = async (id: string) => {
+    const item = imagesRef.current.find(img => img.id === id);
+    if (!item?.stages || running.current) return;
+    running.current = true;
+    setBusy(true);
+    setActionError('');
+    setProgress('Regenerating the background for ' + item.file.name + '…');
+    const started = performance.now();
+    try {
+      let model = '';
+      const out = await lockedPhoto(item, item.stages.setting, value => { model = value; }, item.stages.settings, item.stages.keepGround);
+      setImages(prev => prev.map(img => img.id === id ? {
+        ...img, status: 'completed', model, resultUrl: out.resultUrl, stages: out.stages, seoKeywords: '',
+        processingTimeMs: performance.now() - started,
+      } : img));
+      if (id === gradeRefRef.current) {
+        for (const other of imagesRef.current) if (other.id !== id && other.stages) await restage(other.id);
+      }
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'The background could not be regenerated.');
+    } finally {
+      running.current = false;
+      setBusy(false);
+      setProgress('');
+    }
   };
 
   // The February method: the shared scene is a finished photo. The selected product photo is edited into
@@ -247,13 +373,13 @@ const App: React.FC = () => {
         instructions: description,
       } : undefined;
       let model = '';
-      const result = canLock && !reference
+      const { resultUrl: result, stages } = canLock && !reference
         ? await lockedPhoto(item, description, value => { model = value; })
-        : await generateEmptyScene(description, settings.performanceSpeed, reference,
+        : { resultUrl: await generateEmptyScene(description, settings.performanceSpeed, reference,
           { source: await prepareSource(item), orientation: orientation.trim(), aspectRatio: item.aspectRatio },
-          engine, value => { model = value; });
+          engine, value => { model = value; }), stages: undefined };
       // Show the first photo straight away, then describe its location for the rest of the batch.
-      setImages(prev => prev.map(img => img.id === item.id ? { ...img, status: 'completed', model, resultUrl: result } : img));
+      setImages(prev => prev.map(img => img.id === item.id ? { ...img, status: 'completed', model, resultUrl: result, stages } : img));
       firstDone = true;
       // Share the place as words, not as a picture: an image reference gets pasted behind every photo
       // unchanged, while a description lets each photo get a background built for its own camera.
@@ -267,7 +393,7 @@ const App: React.FC = () => {
       setActiveScene(scene);
       setActiveId(item.id);
       setImages(prev => prev.map(img => img.id === item.id ? {
-        ...img, status: 'completed', model, resultUrl: result, seoKeywords: '', backgroundUrl: undefined,
+        ...img, status: 'completed', model, resultUrl: result, stages, seoKeywords: '', backgroundUrl: undefined,
         compositionKey: compositionKey(scene, false), processingTimeMs: performance.now() - started,
       } : img));
       nameInBackground(item.id, result, index);
@@ -339,12 +465,14 @@ const App: React.FC = () => {
           const viewpoint = varyViewpoints ? gardenSpot(index) : '';
           let background = sceneSource;
           let resultUrl: string;
+          let stages: PhotoStages | undefined;
           let model = '';
           if (insertionMode === 'nano' && canLock && !inspired && (!scene || scene.sceneText)) {
             const setting = scene?.sceneText
               ? scene.sceneText + (prompt.trim() && prompt.trim() !== scene.description ? '\nAlso: ' + prompt.trim() : '')
               : prompt.trim();
-            resultUrl = await lockedPhoto(item, setting, value => { model = value; });
+            ({ resultUrl, stages } = await lockedPhoto(item, setting, value => { model = value; },
+              item.stages?.settings ?? stageDefaults));
           } else if (insertionMode === 'nano') {
             const [reference, source] = await Promise.all([
               scene && !scene.sceneText ? getReference() : undefined,
@@ -389,7 +517,7 @@ const App: React.FC = () => {
           // Keep the model's full-resolution output untouched; only the web copy is compressed on download.
           if (insertionMode === 'cutout') resultUrl = await encodeCatalogueImage(resultUrl);
           setImages(prev => prev.map(img => img.id === item.id ? {
-            ...img, status: 'completed', model, resultUrl, seoKeywords: '', backgroundUrl: background,
+            ...img, status: 'completed', model, resultUrl, stages, seoKeywords: '', backgroundUrl: background,
             compositionKey: key, processingTimeMs: performance.now() - started,
           } : img));
           nameInBackground(item.id, resultUrl, index);
@@ -771,6 +899,23 @@ const App: React.FC = () => {
               {activeImage.resultUrl && activeImage.compositionKey !== currentKey &&
                 <span>Previous settings. Run again to update this image.</span>}
             </div>
+          )}
+          {activeImage?.stages && activeImage.status === 'completed' && (
+            <StageInspector
+              item={activeImage}
+              stages={activeImage.stages}
+              isReference={gradeRefId === activeImage.id}
+              gradeStrength={gradeStrength}
+              busy={busy}
+              onSettings={change => changeStageSettings(activeImage.id, change)}
+              onApplyToAll={() => activeImage.stages && applyStageSettingsToAll(activeImage.stages.settings)}
+              onRegenerate={() => void regenerateBackground(activeImage.id)}
+              onUseAsReference={() => setColourReference(activeImage.id)}
+              onGradeStrength={changeGradeStrength}
+            />
+          )}
+          {activeImage?.status === 'completed' && !activeImage.stages && insertionMode === 'nano' && (
+            <p className="text-xs text-slate-500">Stages are shown for the Original and Faster engines when no furniture angle change or location photo is used.</p>
           )}
         </div>
 

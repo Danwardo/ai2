@@ -172,8 +172,8 @@ function matchGardenLight(
   return { canvas: layer.canvas, pixels };
 }
 
-function addFurnitureContactShadows(
-  context: CanvasRenderingContext2D, mask: ImageData, left: number, top: number, scale: number,
+export function addFurnitureContactShadows(
+  context: CanvasRenderingContext2D, mask: ImageData, left: number, top: number, scale: number, strength = 1,
 ) {
   const { width, height, data } = mask;
   const shadow = (x: number, y: number, radiusX: number, radiusY: number, opacity: number) => {
@@ -214,10 +214,10 @@ function addFurnitureContactShadows(
   if (contacts.length === 2 && contacts[1].x - contacts[0].x > width * 0.22) {
     const [a, b] = contacts;
     shadow((a.x + b.x) / 2, (a.y + b.y) / 2 - height * 0.017,
-      (b.x - a.x) * 0.62, height * 0.065, 0.25);
+      (b.x - a.x) * 0.62, height * 0.065, 0.25 * strength);
   }
   for (const point of contacts) {
-    shadow(point.x, point.y + height * 0.006, width * 0.051, height * 0.026, 0.59);
+    shadow(point.x, point.y + height * 0.006, width * 0.051, height * 0.026, 0.59 * strength);
   }
 }
 
