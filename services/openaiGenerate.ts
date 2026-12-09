@@ -9,6 +9,13 @@ import type { FurnitureInsertion } from '../types.ts';
 import { originalBrief } from './originalEngine.ts';
 
 export const OPENAI_IMAGE_MODEL = 'gpt-image-2.5-sunburst';
+/** Models and detail levels the app offers; anything else sent from the browser is ignored. */
+export const OPENAI_MODELS = ['gpt-image-2.5-sunburst', 'gpt-image-2.6-sunburst'];
+export const OPENAI_QUALITIES = ['high', 'xhigh', 'max'];
+
+// GPT Image follows the brief closely but drifts towards a clean, retouched look unless realism is
+// asked for in so many words (OpenAI's prompting guide: ask for a real photograph, no heavy retouching).
+const REALISM = 'The result must look like an unretouched photograph from a real camera: real grass with natural, slightly uneven blades and the odd imperfection, real plants, flowers, stone and brick with fine natural detail and texture, and true-to-life colour. No illustration, painterly, CGI or HDR look, no glow, no heavy retouching. Change only the surroundings, the ground and the light; do not change anything else.';
 const ENDPOINT = 'https://api.openai.com/v1/images/edits';
 
 type ImageSize = '1K' | '2K' | '4K';
@@ -40,10 +47,12 @@ export interface OpenAIRequest {
   aspectRatio: string;
   furniture?: FurnitureInsertion;
   reference?: { source: string; viewpoint: string; inspiration?: boolean; instructions?: string };
+  /** From the app's GPT settings; checked against OPENAI_MODELS and OPENAI_QUALITIES. */
+  options?: { model?: string; quality?: string };
 }
 
 /** The JSON body for the edit request: the photo first, then the scene photo or reference, if any. */
-export function openAiBody({ description, imageSize, aspectRatio, furniture, reference }: OpenAIRequest) {
+export function openAiBody({ description, imageSize, aspectRatio, furniture, reference, options }: OpenAIRequest) {
   if (furniture?.mask) {
     throw new OpenAIImageError('GPT Image works on the whole photo here. Under Ground and camera, choose "Edit the whole photo in one go".', 400);
   }
@@ -51,12 +60,14 @@ export function openAiBody({ description, imageSize, aspectRatio, furniture, ref
   const images = [furniture?.source, furniture?.refreshGround ? furniture.sceneImage : undefined, reference?.source]
     .filter((x): x is string => typeof x === 'string');
   if (!images.length) throw new OpenAIImageError('A photograph is required.', 400);
+  const model = options?.model && OPENAI_MODELS.includes(options.model) ? options.model : OPENAI_IMAGE_MODEL;
+  const quality = options?.quality && OPENAI_QUALITIES.includes(options.quality) ? options.quality : QUALITY[imageSize];
   return {
-    model: OPENAI_IMAGE_MODEL,
-    prompt: [systemInstruction, text].filter(Boolean).join('\n\n'),
+    model,
+    prompt: [systemInstruction, text, REALISM].filter(Boolean).join('\n\n'),
     images: images.map(image_url => ({ image_url })),
     size: openAiSize(aspectRatio, imageSize),
-    quality: QUALITY[imageSize],
+    quality,
     output_format: 'jpeg',
     output_compression: 95,
     n: 1,

@@ -28,6 +28,7 @@ test('openAiBody: Sunburst, the whole-photo brief, photo then scene photo, JPEG 
   assert.match(body.prompt, /Image 2 is another photograph of the same garden/);
   assert.equal(body.quality, 'high');
   assert.equal(body.output_format, 'jpeg');
+  assert.match(body.prompt, /unretouched photograph from a real camera/);
   assert.throws(() => openAiBody({ description: 'g', imageSize: '2K', aspectRatio: '3:2',
     furniture: { source: photo, aspectRatio: '3:2', mask: 'data:image/png;base64,AA==' } }), /whole photo/);
 });
@@ -49,4 +50,14 @@ test('generateOpenAI: posts JSON with the key and returns a JPEG data URL; passe
   await assert.rejects(generateOpenAI('sk-test', { description: 'g', imageSize: '2K', aspectRatio: '3:2',
     furniture: { source: photo, aspectRatio: '3:2', refreshGround: true } }, refused),
     err => err.status === 403 && /GPT Image: Your organization must be verified/.test(err.message));
+});
+
+test('openAiBody: model and detail from the app settings, anything else ignored', () => {
+  const base = { description: 'g', imageSize: '2K', aspectRatio: '3:2', furniture: { source: photo, aspectRatio: '3:2', refreshGround: true } };
+  const chosen = openAiBody({ ...base, options: { model: 'gpt-image-2.6-sunburst', quality: 'max' } });
+  assert.equal(chosen.model, 'gpt-image-2.6-sunburst');
+  assert.equal(chosen.quality, 'max');
+  const junk = openAiBody({ ...base, options: { model: 'dall-e-2', quality: 'ultra' } });
+  assert.equal(junk.model, 'gpt-image-2.5-sunburst');
+  assert.equal(junk.quality, 'high');
 });

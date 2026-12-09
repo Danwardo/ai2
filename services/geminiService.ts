@@ -2,6 +2,13 @@ import { Engine, FurnitureInsertion, PerformanceSpeed, SupportedAspectRatio } fr
 
 export type { SupportedAspectRatio };
 
+/** GPT Image choices, set from the app's settings and sent with every GPT request. */
+export interface OpenAIOptions { model: string; quality: string }
+let openAIOptions: OpenAIOptions | undefined;
+export function setOpenAIOptions(options: OpenAIOptions) {
+  openAIOptions = options;
+}
+
 export async function generateEmptyScene(
   description: string,
   speed: PerformanceSpeed,
@@ -14,7 +21,8 @@ export async function generateEmptyScene(
   const response = await fetch('/api/scene/generate', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ engine, description, speed, reference, furniture, aspectRatio }),
+    body: JSON.stringify({ engine, description, speed, reference, furniture, aspectRatio,
+      openai: engine === 'gpt' ? openAIOptions : undefined }),
   });
 
   const payload = await response.json().catch(() => ({}));

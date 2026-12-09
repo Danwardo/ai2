@@ -4,6 +4,7 @@ import ReferenceSceneManager from './components/ReferenceSceneManager';
 import PlacementControls from './components/PlacementControls';
 import { 
   generateEmptyScene,
+  setOpenAIOptions,
   describeScene,
   fileToBase64, 
   getClosestAspectRatio, 
@@ -104,6 +105,17 @@ const App: React.FC = () => {
     setInsertionMode(next === 'cutout' ? 'cutout' : 'nano');
   };
   const [orientation, setOrientation] = useState('');
+  // GPT Image choices, kept between visits and sent with every GPT request.
+  const [gptModel, setGptModel] = useState(() => readSetting('gpt-model') === 'gpt-image-2.6-sunburst' ? 'gpt-image-2.6-sunburst' : 'gpt-image-2.5-sunburst');
+  const [gptQuality, setGptQuality] = useState(() => {
+    const stored = readSetting('gpt-quality');
+    return stored === 'high' || stored === 'max' ? stored : 'xhigh';
+  });
+  useEffect(() => {
+    writeSetting('gpt-model', gptModel);
+    writeSetting('gpt-quality', gptQuality);
+    setOpenAIOptions({ model: gptModel, quality: gptQuality });
+  }, [gptModel, gptQuality]);
   // How stage 2 treats the ground: the real ground's outline holds the camera's height and tilt.
   // Stored under a new name from 2.5, so the whole-photo edit is the starting point again.
   const [groundMode, setGroundMode] = useState<GroundMode>(() => {
@@ -816,6 +828,7 @@ const App: React.FC = () => {
         created: stamp.toISOString(),
         engine, backgroundModel: engineNames[engine], insertionMode, quality: settings.performanceSpeed, groundMode,
         shareScenePhoto, relightPass, furnitureAngle: orientation.trim() || undefined,
+        gptImage: engine === 'gpt' ? { model: gptModel, detail: gptQuality } : undefined,
         sceneDescription: prompt.trim(),
         scene: activeScene ? { title: activeScene.title, model: activeScene.model, sourcePhoto: images.find(i => i.id === activeScene.sourceItemId)?.file.name } : undefined,
         batchColour: { reference: images.find(i => i.id === gradeRefId)?.file.name, strength: gradeStrength },
@@ -1035,6 +1048,23 @@ const App: React.FC = () => {
                   <option value="cutout">Exact cutout on a generated background</option>
                 </select>
               </Field>
+              {engine === 'gpt' && insertionMode === 'nano' && (
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="GPT model">
+                    <select value={gptModel} disabled={busy} className={inputClass} onChange={event => setGptModel(event.target.value)}>
+                      <option value="gpt-image-2.5-sunburst">2.5 Sunburst</option>
+                      <option value="gpt-image-2.6-sunburst">2.6 Sunburst (newer)</option>
+                    </select>
+                  </Field>
+                  <Field label="GPT detail" hint={gptQuality === 'max' ? 'Slowest; costs several times High.' : undefined}>
+                    <select value={gptQuality} disabled={busy} className={inputClass} onChange={event => setGptQuality(event.target.value)}>
+                      <option value="high">High</option>
+                      <option value="xhigh">Extra high</option>
+                      <option value="max">Max</option>
+                    </select>
+                  </Field>
+                </div>
+              )}
               <PlacementControls
                 showManualPlacement={insertionMode === 'cutout'}
                 settings={settings}

@@ -45,13 +45,14 @@ function parseDataUrl(dataUrl: string): { data: string; mimeType: string } {
 
 app.post('/api/scene/generate', async (req, res) => {
   try {
-    const { engine = 'original', description, speed = 'turbo', reference, furniture, aspectRatio: requestedRatio } = req.body as {
+    const { engine = 'original', description, speed = 'turbo', reference, furniture, aspectRatio: requestedRatio, openai } = req.body as {
       engine?: string;
       description?: string;
       speed?: 'turbo' | 'studio' | 'ultra';
       reference?: { source: string; viewpoint: string; inspiration?: boolean; instructions?: string };
       furniture?: FurnitureInsertion;
       aspectRatio?: string;
+      openai?: { model?: string; quality?: string };
     };
 
     if (!description && !reference?.source) {
@@ -79,6 +80,7 @@ app.post('/api/scene/generate', async (req, res) => {
         }
         const out = await generateOpenAI(apiKey, {
           description: description || '', imageSize: imageSize as '1K' | '2K' | '4K', aspectRatio, reference, furniture,
+          options: openai,
         });
         res.json({ model: out.model, dataUrl: out.dataUrl, usage: out.usage, size: out.size });
         return;
