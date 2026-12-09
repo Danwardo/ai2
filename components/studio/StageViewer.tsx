@@ -183,7 +183,9 @@ const StageViewer: React.FC<StageViewerProps> = ({
             </span>
           )}
           {item.stages?.furnitureRestored === false && (
-            <span className="text-amber-300">The model moved the furniture, so this is its own drawing of it, not your photo</span>
+            <span className="text-amber-300">{item.stages.moved
+              ? 'The model moved the furniture, so this is its own drawing of it, not your photo'
+              : "The model's own furniture, lined up with your photo"}</span>
           )}
           {item.processingTimeMs !== undefined && item.status === 'completed' && (
             <span>Took <span className="tabular">{(item.processingTimeMs / 1000).toFixed(1)}</span> s</span>

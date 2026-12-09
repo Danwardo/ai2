@@ -48,6 +48,8 @@ export interface PhotoStages {
    * not your real furniture put back (stages 3 and 4 then change nothing).
    */
   furnitureRestored?: boolean;
+  /** The model moved the furniture (it did not line up) and its whole image was kept. */
+  moved?: boolean;
   /** Stage 2 was sent framed in a grey border (furniture touched the photo's edge) and cropped back. */
   padded?: boolean;
   /** Stage 2 was a masked edit: the furniture was locked by a mask, not only by the prompt. */

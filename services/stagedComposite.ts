@@ -82,9 +82,10 @@ export async function renderStages(
   const { image, frame } = analysis;
   const [background, model] = await Promise.all([loadImage(backgroundUrl), loadImage(modelUrl)]);
 
-  // Output at the larger of the photo and the generated image, never above 4096px.
+  // With the real furniture put back, output at the photo's own size: enlarging it only made it soft next
+  // to the model's detail. With the model's furniture, output at the generated image's size. Max 4096px.
   const originalLong = Math.max(image.naturalWidth, image.naturalHeight);
-  const target = Math.min(4096, Math.max(originalLong, background.naturalWidth, background.naturalHeight));
+  const target = Math.min(4096, restoreFurniture ? originalLong : Math.max(originalLong, background.naturalWidth, background.naturalHeight));
   const k = target / originalLong;
   const width = Math.round(image.naturalWidth * k);
   const height = Math.round(image.naturalHeight * k);

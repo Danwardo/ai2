@@ -41,7 +41,7 @@ export function stageList(item: ImageItem): StageView[] {
       list.push({ key: 'garden', label: 'Garden pass', url: s.gardenUrl, file: `${base}-2b-garden-pass`, previous: 'original' });
     }
     const realLawn = s.groundMode === 'refresh' && !s.gardenUrl;
-    const moved = s.furnitureRestored === false;
+    const skipped = s.furnitureRestored === false ? (s.moved ? 'skipped (moved)' : "skipped (model's furniture)") : '';
     list.push({ key: 'background', number: 2, label: realLawn ? 'Background, real lawn kept' : 'Background', url: s.backgroundUrl,
       file: `${base}-2-background`, previous: s.gardenUrl ? 'garden' : 'original' });
     if (s.relightUrl) {
@@ -50,8 +50,8 @@ export function stageList(item: ImageItem): StageView[] {
         url: s.relightUrl, file: `${base}-2c-relight-pass`, previous: 'background', rejected: !used });
     }
     list.push(
-      { key: 'colour', number: 3, label: moved ? 'Colour cast, skipped (moved)' : 'Colour cast', url: s.colourUrl, file: `${base}-3-colour-cast`, previous: 'background' },
-      { key: 'edges', number: 4, label: moved ? 'Edges, skipped (moved)' : 'Edges and shadows', url: s.edgesUrl, file: `${base}-4-edges-shadows`, previous: 'colour' },
+      { key: 'colour', number: 3, label: skipped ? `Colour cast, ${skipped}` : 'Colour cast', url: s.colourUrl, file: `${base}-3-colour-cast`, previous: 'background' },
+      { key: 'edges', number: 4, label: skipped ? `Edges, ${skipped}` : 'Edges and shadows', url: s.edgesUrl, file: `${base}-4-edges-shadows`, previous: 'colour' },
       { key: 'final', number: 5, label: 'Batch colour', url: s.finalUrl, file: `${base}-5-final`, previous: 'edges' },
     );
   } else if (item.resultUrl) {

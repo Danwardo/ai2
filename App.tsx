@@ -77,6 +77,10 @@ const App: React.FC = () => {
   // When the model moves the furniture: keep its image (its own drawing of the furniture), or reject and retry.
   const [keepMoved, setKeepMoved] = useState(() => readSetting('keep-moved') !== 'off');
   useEffect(() => writeSetting('keep-moved', keepMoved ? 'on' : 'off'), [keepMoved]);
+  // Put the real furniture from the photo back over the model's. Off from 2.8: the model's own furniture,
+  // when it lines up, was sharper and sat in the scene better than the (often smaller) photo enlarged.
+  const [putBack, setPutBack] = useState(() => readSetting('put-back') === 'on');
+  useEffect(() => writeSetting('put-back', putBack ? 'on' : 'off'), [putBack]);
   const [openWithTestPhotos, setOpenWithTestPhotos] = useState(() => readSetting('test-photos') !== 'off');
   useEffect(() => writeSetting('test-photos', openWithTestPhotos ? 'on' : 'off'), [openWithTestPhotos]);
   
@@ -301,13 +305,27 @@ const App: React.FC = () => {
           const stages = await renderPhotoStages(item, {
             backgroundUrl: generated, modelUrl: generated, setting, keepGround, score,
             alignment: { scale, shiftX, shiftY }, padded, masked: false, sceneShared: !!sceneImage,
-            groundMode: used, furnitureRestored: false,
+            groundMode: used, furnitureRestored: false, moved: true,
           }, stageSettings);
           return { resultUrl: stages.finalUrl, stages, rejected };
         }
         rejected.push({ url: generated, score, scale, shiftX, shiftY });
         console.warn(`Background for ${item.file.name} could not be lined up (match ${score.toFixed(2)}); retrying.`);
         continue;
+      }
+      if (!putBack && used === 'whole') {
+        // The model's own furniture, lined up with the photo (the match score says how closely it follows
+        // the real furniture). Nothing pasted back; only the batch colour is applied.
+        if (!gradeRefRef.current || !imagesRef.current.some(img => img.id === gradeRefRef.current)) {
+          gradeRefRef.current = item.id;
+          setGradeRefId(item.id);
+        }
+        const stages = await renderPhotoStages(item, {
+          backgroundUrl: aligned.url, modelUrl: aligned.url, setting, keepGround, score,
+          alignment: { scale, shiftX, shiftY }, rawUrl: aligned.adjusted || padded ? generated : undefined, padded,
+          masked: false, sceneShared: !!sceneImage, groundMode: used, furnitureRestored: false,
+        }, stageSettings);
+        return { resultUrl: stages.finalUrl, stages, rejected };
       }
       let backgroundUrl = aligned.url;
       let gardenUrl: string | undefined;
@@ -343,7 +361,7 @@ const App: React.FC = () => {
       let modelUrl = backgroundUrl;
       let relightUrl: string | undefined;
       let relightScore: number | undefined;
-      if (relightPass && engine !== 'gpt') {
+      if (relightPass && engine !== 'gpt' && (putBack || used !== 'whole')) {
         try {
           const composite = await compositeFurniture(analysis, backgroundUrl);
           const relit = await generateEmptyScene(setting, settings.performanceSpeed, undefined, {
@@ -846,7 +864,7 @@ const App: React.FC = () => {
         app: { version: APP_VERSION, commit: APP_COMMIT, built: APP_BUILT },
         created: stamp.toISOString(),
         engine, backgroundModel: engineNames[engine], insertionMode, quality: settings.performanceSpeed, groundMode,
-        shareScenePhoto, relightPass, keepMovedFurniture: keepMoved, furnitureAngle: orientation.trim() || undefined,
+        shareScenePhoto, relightPass, keepMovedFurniture: keepMoved, putRealFurnitureBack: putBack, furnitureAngle: orientation.trim() || undefined,
         gptImage: engine === 'gpt' ? { model: gptModel, detail: gptQuality } : undefined,
         sceneDescription: prompt.trim(),
         scene: activeScene ? { title: activeScene.title, model: activeScene.model, sourcePhoto: images.find(i => i.id === activeScene.sourceItemId)?.file.name } : undefined,
@@ -1116,6 +1134,11 @@ const App: React.FC = () => {
                     <option value="rebuild">Masked: repaint everything but the furniture</option>
                   </select>
                 </Field>
+              )}
+              {sceneFirst && (
+                <Toggle checked={putBack} disabled={busy || (engine !== 'gpt' && groundMode !== 'whole')} onChange={setPutBack}
+                  label="Put your real furniture back on top"
+                  description="Exact to your photo, but it can't be sharper than your photo: small photos look soft next to the model's detail. Off: the model's own furniture is used when it lines up with your photo." />
               )}
               {sceneFirst && (
                 <Toggle checked={keepMoved} disabled={busy || (engine !== 'gpt' && groundMode !== 'whole')} onChange={setKeepMoved}
