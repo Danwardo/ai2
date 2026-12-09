@@ -256,7 +256,8 @@ test('solidGround: fills under the lawn line and smooths a one-column notch', ()
 
 test('whole-photo edit: padded frame for cut-off furniture, camera tilt, scene photo as image 2', async () => {
   const padded = originalBrief('A walled garden.', undefined, { ...product, refreshGround: true, padded: true }).text;
-  assert.match(padded, /inside a flat grey border/);
+  assert.match(padded, /soft, blurred stretch of its edges/);
+  assert.match(padded, /no border, frame or vignette/);
   assert.match(padded, /do not zoom, shift or re-frame it/);
   assert.match(padded, /complete the furniture where the photograph cuts it off/);
   assert.doesNotMatch(padded, /keep it cut off in exactly the same place/);

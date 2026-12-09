@@ -1093,7 +1093,7 @@ const App: React.FC = () => {
                       <option value="gpt-image-2.6-sunburst">2.6 Sunburst (newer)</option>
                     </select>
                   </Field>
-                  <Field label="GPT detail" hint={gptQuality === 'max' ? 'Slowest; costs several times High.' : undefined}>
+                  <Field label="GPT detail" hint={`${gptQuality === 'max' ? 'Slowest; costs several times High. ' : ''}GPT's largest standard size is 2560×1440, so Master gives the same size as Studio.`}>
                     <select value={gptQuality} disabled={busy} className={inputClass} onChange={event => setGptQuality(event.target.value)}>
                       <option value="high">High</option>
                       <option value="xhigh">Extra high</option>

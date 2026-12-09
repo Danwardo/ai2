@@ -259,16 +259,55 @@ export function furnitureTouchesEdge(analysis: PhotoAnalysis) {
     frame.left + frame.canvas.width >= frame.width - m || frame.top + frame.canvas.height >= frame.height - m;
 }
 
-/** The photo in the middle of a frame PAD larger on every side, the border flat grey for the model to fill. */
+/**
+ * The photo in the middle of a frame PAD larger on every side. The band around it continues the photo:
+ * its edges mirrored outward and heavily blurred, blending into the photo with no hard line, so it reads
+ * as out-of-focus surroundings rather than a border. (A flat grey border was drawn back by GPT Image as a
+ * dark frame round the picture.)
+ */
 export function padPhoto(analysis: PhotoAnalysis, pad = PAD) {
   const { image } = analysis;
   const k = Math.min(1, SEND_SIZE / (Math.max(image.naturalWidth, image.naturalHeight) * (1 + 2 * pad)));
   const w = Math.round(image.naturalWidth * k);
   const h = Math.round(image.naturalHeight * k);
-  const out = canvasContext(Math.round(w * (1 + 2 * pad)), Math.round(h * (1 + 2 * pad)));
-  out.context.fillStyle = '#808080';
-  out.context.fillRect(0, 0, out.canvas.width, out.canvas.height);
-  out.context.drawImage(image, (out.canvas.width - w) / 2, (out.canvas.height - h) / 2, w, h);
+  const W = Math.round(w * (1 + 2 * pad));
+  const H = Math.round(h * (1 + 2 * pad));
+  const x0 = Math.round((W - w) / 2);
+  const y0 = Math.round((H - h) / 2);
+
+  // The photo with mirrored copies on every side and corner.
+  const mirrored = canvasContext(W, H);
+  for (const fx of [-1, 0, 1]) {
+    for (const fy of [-1, 0, 1]) {
+      mirrored.context.save();
+      mirrored.context.translate(x0 + fx * w + (fx ? w / 2 : 0), y0 + fy * h + (fy ? h / 2 : 0));
+      mirrored.context.scale(fx ? -1 : 1, fy ? -1 : 1);
+      mirrored.context.drawImage(image, fx ? -w / 2 : 0, fy ? -h / 2 : 0, w, h);
+      mirrored.context.restore();
+    }
+  }
+  // Blur it by shrinking and enlarging (works in every browser).
+  const tiny = canvasContext(24, Math.max(1, Math.round(24 * H / W)));
+  tiny.context.imageSmoothingQuality = 'high';
+  tiny.context.drawImage(mirrored.canvas, 0, 0, tiny.canvas.width, tiny.canvas.height);
+  const out = canvasContext(W, H);
+  out.context.imageSmoothingQuality = 'high';
+  out.context.drawImage(tiny.canvas, 0, 0, W, H);
+
+  // The sharp photo on top, its outer edge faded into the blur.
+  const sharp = canvasContext(w, h);
+  sharp.context.drawImage(image, 0, 0, w, h);
+  const f = Math.max(4, Math.round(w * 0.025));
+  sharp.context.globalCompositeOperation = 'destination-in';
+  const fades: [number, number, number, number][] = [[0, 0, f, 0], [w, 0, w - f, 0], [0, 0, 0, f], [0, h, 0, h - f]];
+  for (const [ax, ay, bx, by] of fades) {
+    const g = sharp.context.createLinearGradient(ax, ay, bx, by);
+    g.addColorStop(0, 'rgba(0,0,0,0)');
+    g.addColorStop(1, 'rgba(0,0,0,1)');
+    sharp.context.fillStyle = g;
+    sharp.context.fillRect(0, 0, w, h);
+  }
+  out.context.drawImage(sharp.canvas, x0, y0);
   return out.canvas.toDataURL('image/jpeg', 0.95);
 }
 

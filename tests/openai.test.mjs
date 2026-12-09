@@ -12,9 +12,11 @@ test('openAiSize: sides divisible by 16, near the aspect ratio, within the budge
     assert.equal(w % 16, 0); assert.equal(h % 16, 0);
     assert.ok(Math.abs(w / h - a / b) < 0.03, `${ratio} -> ${w}x${h}`);
     assert.ok(w <= 3840 && h <= 3840);
-    assert.ok(w * h <= { '1K': 1536 * 1024, '2K': 2560 * 1440, '4K': 3840 * 2160 }[size]);
+    assert.ok(Math.max(w, h) <= (size === '1K' ? 1536 : 2560) && Math.min(w, h) <= (size === '1K' ? 1024 : 1440), `${w}x${h}`);
   }
-  assert.equal(openAiSize('3:2', '2K'), '2336x1552');
+  assert.equal(openAiSize('3:2', '2K'), '2160x1440');
+  assert.equal(openAiSize('3:2', '4K'), '2160x1440');
+  assert.equal(openAiSize('4:5', '2K'), '1440x1792');
 });
 
 test('openAiBody: Sunburst, the whole-photo brief, photo then scene photo, JPEG out', () => {
@@ -24,7 +26,7 @@ test('openAiBody: Sunburst, the whole-photo brief, photo then scene photo, JPEG 
   assert.equal(body.model, 'gpt-image-2.5-sunburst');
   assert.deepEqual(body.images, [{ image_url: photo }, { image_url: scene }]);
   assert.match(body.prompt, /^Edit this real photograph\./);
-  assert.match(body.prompt, /inside a flat grey border/);
+  assert.match(body.prompt, /soft, blurred stretch of its edges/);
   assert.match(body.prompt, /Image 2 is another photograph of the same garden/);
   assert.equal(body.quality, 'high');
   assert.equal(body.output_format, 'jpeg');
@@ -43,7 +45,7 @@ test('generateOpenAI: posts JSON with the key and returns a JPEG data URL; passe
     furniture: { source: photo, aspectRatio: '3:2', refreshGround: true } }, ok);
   assert.equal(calls[0].url, 'https://api.openai.com/v1/images/edits');
   assert.equal(calls[0].init.headers.Authorization, 'Bearer sk-test');
-  assert.equal(JSON.parse(calls[0].init.body).size, '2336x1552');
+  assert.equal(JSON.parse(calls[0].init.body).size, '2160x1440');
   assert.equal(out.dataUrl, 'data:image/jpeg;base64,QUJD');
   assert.equal(out.model, 'gpt-image-2.5-sunburst-2026-09-08');
   const refused = async () => new Response(JSON.stringify({ error: { message: 'Your organization must be verified to use this model.' } }), { status: 403 });

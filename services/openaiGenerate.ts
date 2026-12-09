@@ -20,16 +20,20 @@ const ENDPOINT = 'https://api.openai.com/v1/images/edits';
 
 type ImageSize = '1K' | '2K' | '4K';
 
-// Pixel budgets per quality setting; OpenAI calls sizes above 2560x1440 experimental and caps at 3840x2160.
-const PIXELS: Record<ImageSize, number> = { '1K': 1536 * 1024, '2K': 2560 * 1440, '4K': 3840 * 2160 };
+// OpenAI calls sizes above 2560x1440 experimental. At 3520x2336 (2.6's Master size) the results came back
+// soft and over-sharpened, like an enlargement, so GPT stays within the standard box: Studio and Master
+// both give its largest standard size.
+const BOX: Record<ImageSize, [number, number]> = { '1K': [1536, 1024], '2K': [2560, 1440], '4K': [2560, 1440] };
 const QUALITY: Record<ImageSize, string> = { '1K': 'medium', '2K': 'high', '4K': 'xhigh' };
 
-/** WIDTHxHEIGHT for an aspect ratio such as '3:2': both sides divisible by 16, within the pixel budget. */
+/** WIDTHxHEIGHT for an aspect ratio such as '3:2': both sides divisible by 16, inside the standard box. */
 export function openAiSize(aspectRatio: string, imageSize: ImageSize) {
   const [a, b] = aspectRatio.split(':').map(Number);
   const ratio = Math.min(3, Math.max(1 / 3, a > 0 && b > 0 ? a / b : 1));
-  const width = Math.min(3840, Math.floor(Math.sqrt(PIXELS[imageSize] * ratio) / 16) * 16);
-  const height = Math.min(3840, Math.floor(width / ratio / 16) * 16);
+  const [long, short] = BOX[imageSize];
+  const [boxW, boxH] = ratio >= 1 ? [long, short] : [short, long];
+  const width = Math.floor(Math.min(boxW, boxH * ratio) / 16) * 16;
+  const height = Math.floor(Math.min(boxH, width / ratio) / 16) * 16;
   return `${width}x${height}`;
 }
 

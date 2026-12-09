@@ -34,8 +34,8 @@ export function originalBrief(description: string, reference?: {
     // Cut-off furniture made Nano Banana Pro pull the camera back to show the whole set. A padded frame
     // gives it that room, so it can keep the photograph where it is; the app crops the border off again.
     const framing = product.padded ? [
-      'The photograph sits in the middle of a larger frame, inside a flat grey border. Keep the photograph\'s part of the frame exactly where it is, at the same size, with the same camera angle: do not zoom, shift or re-frame it.',
-      'Fill the grey border as well, continuing the photograph outward: complete the furniture where the photograph cuts it off, and continue the ground and the new surroundings, so the whole frame is one photograph.',
+      'The photograph sits in the middle of a larger frame. The band around it is only a soft, blurred stretch of its edges, standing in for what the camera did not capture. Keep the photograph\'s part of the frame exactly where it is, at the same size, with the same camera angle: do not zoom, shift or re-frame it.',
+      'Replace the blurred band with real, sharp detail, continuing the photograph outward: complete the furniture where the photograph cuts it off, and continue the ground and the new surroundings, so the whole frame is one photograph with no border, frame or vignette.',
     ] : [
       'Keep the framing exactly: the same zoom, crop and camera angle. Where furniture is cut off by the edge of the photo, keep it cut off in exactly the same place. Do not zoom out or show more of it.',
     ];
