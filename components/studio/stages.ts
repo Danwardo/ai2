@@ -30,7 +30,8 @@ export function stageList(item: ImageItem): StageView[] {
   const s = item.stages;
   if (s) {
     if (s.rawUrl) {
-      list.push({ key: 'raw', label: s.padded ? 'Nano Banana as returned, wider frame' : 'Nano Banana as returned',
+      const by = item.model?.startsWith('gpt-image') ? 'GPT Image' : 'Nano Banana';
+      list.push({ key: 'raw', label: s.padded ? `${by} as returned, wider frame` : `${by} as returned`,
         url: s.rawUrl, file: `${base}-2a-nano-banana-raw`, previous: 'original' });
     }
     list.push(

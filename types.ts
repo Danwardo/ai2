@@ -4,7 +4,7 @@ export type ProcessStatus = 'idle' | 'processing' | 'completed' | 'error';
 
 export type SupportedAspectRatio = "1:1" | "3:2" | "2:3" | "3:4" | "4:3" | "4:5" | "5:4" | "9:16" | "16:9";
 
-export type Engine = 'original' | 'hybrid' | 'current';
+export type Engine = 'original' | 'hybrid' | 'current' | 'gpt';
 export type PhotoResult = Pick<ImageItem, 'status' | 'resultUrl' | 'seoKeywords' | 'processingTimeMs' | 'compositionKey' | 'backgroundUrl' | 'error' | 'model' | 'stages'>;
 
 export interface RejectedAttempt { url: string; score: number; scale: number; shiftX: number; shiftY: number }

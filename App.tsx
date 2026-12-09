@@ -216,7 +216,7 @@ const App: React.FC = () => {
   // 1 Cutout (real furniture, in the browser)  2 Background (Nano Banana, one request)
   // 3 Colour cast  4 Edges and shadows  5 Batch colour  (all in the browser, re-rendered on any change)
   const canLock = insertionMode === 'nano' && engine !== 'current' && !orientation.trim();
-  const engineNames = { original: 'Nano Banana Pro', current: 'Previous', hybrid: 'Nano Banana 2.1' };
+  const engineNames = { original: 'Nano Banana Pro', current: 'Previous', hybrid: 'Nano Banana 2.1', gpt: 'GPT Image 2.5 Sunburst' };
   // Nano Banana methods build the shared scene from one of the real photos.
   const sceneFirst = insertionMode === 'nano' && engine !== 'current';
 
@@ -236,8 +236,10 @@ const App: React.FC = () => {
 
   const ATTEMPTS = 3;
   const lockedPhoto = async (item: ImageItem, setting: string, onModel: (model: string) => void,
-    stageSettings: StageSettings = stageDefaults, mode: GroundMode = groundMode, sceneImage?: string,
+    stageSettings: StageSettings = stageDefaults, requestedMode: GroundMode = groundMode, sceneImage?: string,
   ): Promise<{ resultUrl: string; stages?: PhotoStages; rejected: RejectedAttempt[] }> => {
+    // GPT Image only does the whole-photo edit (its masks are guidance only).
+    const mode: GroundMode = engine === 'gpt' ? 'whole' : requestedMode;
     const keepGround = mode === 'refresh' || mode === 'keep';
     // Stage 1, the cutout (and the real ground, found by scene labels), runs in the browser. The masks are made from it.
     let analysis: Awaited<ReturnType<typeof analysePhoto>> | null = null;
@@ -311,7 +313,7 @@ const App: React.FC = () => {
       let modelUrl = backgroundUrl;
       let relightUrl: string | undefined;
       let relightScore: number | undefined;
-      if (relightPass) {
+      if (relightPass && engine !== 'gpt') {
         try {
           const composite = await compositeFurniture(analysis, backgroundUrl);
           const relit = await generateEmptyScene(setting, settings.performanceSpeed, undefined, {
@@ -410,7 +412,7 @@ const App: React.FC = () => {
     void restageAll(stageSettings);
   };
 
-  // The scene photo, sent with every other photo when "Show Nano Banana the scene photo" is on.
+  // The scene photo, sent with every other photo when "Show the model the scene photo" is on.
   const scenePhotos = useRef(new Map<string, Promise<string>>());
   const sceneImageFor = async (scene: ReferenceScene | null, item: ImageItem) => {
     if (!scene?.sourceItemId || !shareScenePhoto || item.id === scene.sourceItemId) return undefined;
@@ -479,7 +481,7 @@ const App: React.FC = () => {
       // Show the first photo straight away, then describe its location for the rest of the batch.
       setImages(prev => prev.map(img => img.id === item.id ? { ...img, status: 'completed', model, resultUrl: result, stages, rejected } : img));
       firstDone = true;
-      // With "Show Nano Banana the scene photo" on, the scene photo itself is sent (the mask stops it being
+      // With "Show the model the scene photo" on, the scene photo itself is sent (the mask stops it being
       // pasted in as a backdrop). Otherwise the place is shared as words.
       const sceneText = shareScenePhoto && stages ? undefined : await describeScene(result);
       const scene: ReferenceScene = {
@@ -929,7 +931,7 @@ const App: React.FC = () => {
           isReference={!!activeImage && gradeRefId === activeImage.id}
           footer={activeImage?.resultUrl && !activeStale && insertionMode === 'nano' && (
             <>
-              {(['original', 'current', 'hybrid'] as const).map(other => {
+              {(['original', 'gpt', 'hybrid', 'current'] as const).map(other => {
                 const saved = activeImage.versions?.[other];
                 if (other === engine || !saved?.resultUrl || saved.compositionKey !== currentKey) return null;
                 return (
@@ -992,7 +994,7 @@ const App: React.FC = () => {
               )}
               {sceneFirst && (
                 <Toggle checked={shareScenePhoto} disabled={busy} onChange={setShareScenePhoto}
-                  label="Show Nano Banana the scene photo"
+                  label="Show the model the scene photo"
                   description="Each photo is asked to recreate the scene photo's garden from its own angle. Off: a written description of the garden is sent instead." />
               )}
               {activeScene && insertionMode === 'nano' && !sceneFirst && (
@@ -1027,6 +1029,7 @@ const App: React.FC = () => {
                 <select value={insertionMode === 'cutout' ? 'cutout' : engine} disabled={busy} className={inputClass}
                   onChange={event => switchMethod(event.target.value as Engine | 'cutout')}>
                   <option value="original">Nano Banana Pro (recommended)</option>
+                  <option value="gpt">GPT Image 2.5 Sunburst (OpenAI, needs a key)</option>
                   <option value="hybrid">Nano Banana 2.1 (faster, lower quality)</option>
                   <option value="current">Previous: detailed instructions with a review pass</option>
                   <option value="cutout">Exact cutout on a generated background</option>
@@ -1049,12 +1052,14 @@ const App: React.FC = () => {
               )}
               {sceneFirst && (
                 <Field label="Ground and camera"
-                  hint={groundMode === 'whole'
+                  hint={engine === 'gpt'
+                    ? 'GPT Image edits the whole photo in one go, then your real furniture goes back on top. Cut-off furniture is sent in a wider frame and cropped back.'
+                    : groundMode === 'whole'
                     ? 'Nano Banana redraws the garden, lawn and light together, then your real furniture goes back on top. Photos with furniture cut off by the edge are sent in a wider frame and cropped back, so the camera stays put.'
                     : groundMode === 'rebuild'
                     ? 'Masked: Nano Banana repaints everything but the furniture, so it chooses the camera height and tilt. Furniture may not sit right.'
                     : 'Masked, in separate passes: the new garden starts where your real lawn ends. Can look assembled.'}>
-                  <select value={groundMode} disabled={busy} className={inputClass}
+                  <select value={engine === 'gpt' ? 'whole' : groundMode} disabled={busy || engine === 'gpt'} className={inputClass}
                     onChange={event => setGroundMode(event.target.value as GroundMode)}>
                     <option value="whole">Edit the whole photo in one go (recommended)</option>
                     <option value="refresh">Masked passes: garden beyond the lawn, then refresh the lawn</option>
@@ -1064,7 +1069,7 @@ const App: React.FC = () => {
                 </Field>
               )}
               {sceneFirst && (
-                <Toggle checked={relightPass} disabled={busy} onChange={setRelightPass}
+                <Toggle checked={relightPass && engine !== 'gpt'} disabled={busy || engine === 'gpt'} onChange={setRelightPass}
                   label="Relight the furniture for the garden"
                   description="An extra request per photo that relights your real furniture on the new background, for stage 3. Usually not needed with the whole-photo edit, which relights the furniture itself." />
               )}

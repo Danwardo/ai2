@@ -1,5 +1,6 @@
 import { generateOriginal, describeScene } from './services/originalGenerate.ts';
 import { finalImage } from './services/modelResponse.ts';
+import { generateOpenAI } from './services/openaiGenerate.ts';
 import path from 'node:path';
 import express from 'express';
 import { GoogleGenAI } from '@google/genai';
@@ -68,6 +69,18 @@ app.post('/api/scene/generate', async (req, res) => {
       if ((furniture && !furniture.source) || (reference && !reference.source) ||
           inputs.some(x => typeof x !== 'string' || !/^data:image\/(jpeg|png|webp);base64,/i.test(x))) {
         res.status(400).json({ error: 'Please supply valid product and scene photographs.' });
+        return;
+      }
+      if (engine === 'gpt') {
+        const apiKey = process.env.OPENAI_API_KEY;
+        if (!apiKey) {
+          res.status(400).json({ error: 'GPT Image needs an OpenAI API key. In AI Studio, open Settings, then Secrets, add OPENAI_API_KEY with your key, and try again.' });
+          return;
+        }
+        const out = await generateOpenAI(apiKey, {
+          description: description || '', imageSize: imageSize as '1K' | '2K' | '4K', aspectRatio, reference, furniture,
+        });
+        res.json({ model: out.model, dataUrl: out.dataUrl, usage: out.usage, size: out.size });
         return;
       }
       const { model, image } = await generateOriginal(getGenAIClient(), {
