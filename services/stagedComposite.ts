@@ -77,6 +77,7 @@ export async function renderStages(
   modelUrl: string,
   settings: StageSettings,
   grade: { reference: GradeStats; strength: number } | null,
+  restoreFurniture = true,
 ): Promise<StageImages> {
   const { image, frame } = analysis;
   const [background, model] = await Promise.all([loadImage(backgroundUrl), loadImage(modelUrl)]);
@@ -102,6 +103,21 @@ export async function renderStages(
   if (!cutoutUrl) {
     cutoutUrl = frame.canvas.toDataURL('image/png');
     cutouts.set(frame, cutoutUrl);
+  }
+
+  const cutoutBox = {
+    left: frame.left / frame.width, top: frame.top / frame.height,
+    width: frame.canvas.width / frame.width, height: frame.canvas.height / frame.height,
+  };
+
+  // The model moved the furniture and its image is kept as it is: no real furniture to put back,
+  // so stages 3 and 4 are the background unchanged and only the batch colour (stage 5) applies.
+  if (!restoreFurniture) {
+    const plain = canvasContext(width, height);
+    drawCover(plain.context, background, width, height);
+    const plainUrl = plain.canvas.toDataURL('image/jpeg', 0.95);
+    const { finalUrl, stats } = gradeStage(plain, width, height, plainUrl, grade);
+    return { cutoutUrl, colourUrl: plainUrl, edgesUrl: plainUrl, finalUrl, stats, cutoutBox };
   }
 
   // Stage 3: carry the model's light on its furniture over to the real furniture.
@@ -149,21 +165,22 @@ export async function renderStages(
   edgesStage.context.drawImage(edgeLayer.canvas, fx, fy);
   const edgesUrl = edgesStage.canvas.toDataURL('image/jpeg', 0.95);
 
-  // Stage 5: match the batch reference. Measured on a small copy, applied at full size.
-  const sample = canvasContext(256, Math.max(1, Math.round(256 * height / width)));
-  sample.context.drawImage(edgesStage.canvas, 0, 0, sample.canvas.width, sample.canvas.height);
-  const stats = gradeStats(sample.context.getImageData(0, 0, sample.canvas.width, sample.canvas.height).data);
-  let finalUrl = edgesUrl;
-  if (grade && grade.strength > 0) {
-    const pixels = edgesStage.context.getImageData(0, 0, width, height);
-    applyGrade(pixels.data, stats, gradeParams(stats, grade.reference, grade.strength));
-    edgesStage.context.putImageData(pixels, 0, 0);
-    finalUrl = edgesStage.canvas.toDataURL('image/jpeg', 0.95);
-  }
-
-  const cutoutBox = {
-    left: frame.left / frame.width, top: frame.top / frame.height,
-    width: frame.canvas.width / frame.width, height: frame.canvas.height / frame.height,
-  };
+  const { finalUrl, stats } = gradeStage(edgesStage, width, height, edgesUrl, grade);
   return { cutoutUrl, colourUrl, edgesUrl, finalUrl, stats, cutoutBox };
+}
+
+/** Stage 5: match the batch reference. Measured on a small copy, applied at full size. */
+function gradeStage(stage: ReturnType<typeof canvasContext>, width: number, height: number, url: string,
+  grade: { reference: GradeStats; strength: number } | null) {
+  const sample = canvasContext(256, Math.max(1, Math.round(256 * height / width)));
+  sample.context.drawImage(stage.canvas, 0, 0, sample.canvas.width, sample.canvas.height);
+  const stats = gradeStats(sample.context.getImageData(0, 0, sample.canvas.width, sample.canvas.height).data);
+  let finalUrl = url;
+  if (grade && grade.strength > 0) {
+    const pixels = stage.context.getImageData(0, 0, width, height);
+    applyGrade(pixels.data, stats, gradeParams(stats, grade.reference, grade.strength));
+    stage.context.putImageData(pixels, 0, 0);
+    finalUrl = stage.canvas.toDataURL('image/jpeg', 0.95);
+  }
+  return { finalUrl, stats };
 }

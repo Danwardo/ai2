@@ -43,6 +43,11 @@ export interface PhotoStages {
   gardenUrl?: string;
   /** How well the lawn pass lined up; below ALIGN_THRESHOLD the real lawn from the garden pass is kept. */
   lawnScore?: number;
+  /**
+   * False when the model moved the furniture and its image was kept as it is: the model's own furniture,
+   * not your real furniture put back (stages 3 and 4 then change nothing).
+   */
+  furnitureRestored?: boolean;
   /** Stage 2 was sent framed in a grey border (furniture touched the photo's edge) and cropped back. */
   padded?: boolean;
   /** Stage 2 was a masked edit: the furniture was locked by a mask, not only by the prompt. */

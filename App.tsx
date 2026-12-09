@@ -74,6 +74,9 @@ const App: React.FC = () => {
   // Off from 2.5: the whole-photo edit relights the furniture itself.
   const [relightPass, setRelightPass] = useState(() => readSetting('relight-pass-2.5') === 'on');
   useEffect(() => writeSetting('relight-pass-2.5', relightPass ? 'on' : 'off'), [relightPass]);
+  // When the model moves the furniture: keep its image (its own drawing of the furniture), or reject and retry.
+  const [keepMoved, setKeepMoved] = useState(() => readSetting('keep-moved') !== 'off');
+  useEffect(() => writeSetting('keep-moved', keepMoved ? 'on' : 'off'), [keepMoved]);
   const [openWithTestPhotos, setOpenWithTestPhotos] = useState(() => readSetting('test-photos') !== 'off');
   useEffect(() => writeSetting('test-photos', openWithTestPhotos ? 'on' : 'off'), [openWithTestPhotos]);
   
@@ -242,7 +245,8 @@ const App: React.FC = () => {
   type StageBase = Omit<PhotoStages, 'settings' | 'cutoutUrl' | 'colourUrl' | 'edgesUrl' | 'finalUrl' | 'stats' | 'cutoutBox'>;
   const renderPhotoStages = async (item: ImageItem, base: StageBase, stageSettings: StageSettings): Promise<PhotoStages> => {
     const analysis = await analysePhoto(item.file, item.previewUrl, base.keepGround);
-    const rendered = await renderStages(analysis, base.backgroundUrl, base.modelUrl, stageSettings, gradeFor(item.id));
+    const rendered = await renderStages(analysis, base.backgroundUrl, base.modelUrl, stageSettings, gradeFor(item.id),
+      base.furnitureRestored !== false);
     return { ...base, settings: stageSettings, ...rendered };
   };
 
@@ -287,6 +291,20 @@ const App: React.FC = () => {
       const aligned = await alignModel(analysis, padded ? await cropPadded(generated) : generated);
       const { scale, shiftX, shiftY, score } = aligned.alignment;
       if (score < ALIGN_THRESHOLD) {
+        if (keepMoved && used === 'whole') {
+          // The model moved the furniture. Keep its whole image as it is (uncropped: it composed the full
+          // frame), with its own drawing of the furniture; only the batch colour is applied.
+          if (!gradeRefRef.current || !imagesRef.current.some(img => img.id === gradeRefRef.current)) {
+            gradeRefRef.current = item.id;
+            setGradeRefId(item.id);
+          }
+          const stages = await renderPhotoStages(item, {
+            backgroundUrl: generated, modelUrl: generated, setting, keepGround, score,
+            alignment: { scale, shiftX, shiftY }, padded, masked: false, sceneShared: !!sceneImage,
+            groundMode: used, furnitureRestored: false,
+          }, stageSettings);
+          return { resultUrl: stages.finalUrl, stages, rejected };
+        }
         rejected.push({ url: generated, score, scale, shiftX, shiftY });
         console.warn(`Background for ${item.file.name} could not be lined up (match ${score.toFixed(2)}); retrying.`);
         continue;
@@ -357,7 +375,7 @@ const App: React.FC = () => {
     }
     const best = Math.max(...rejected.map(r => r.score));
     throw new RejectedAttemptsError(
-      `Nano Banana changed the angle or layout ${ATTEMPTS} times (best match ${best.toFixed(2)}, needs ${ALIGN_THRESHOLD}). The rejected attempts are shown above the photo. Try this photo again, or switch to Nano Banana 2.1 if Pro is selected.`,
+      `The model changed the angle or layout ${ATTEMPTS} times (best match ${best.toFixed(2)}, needs ${ALIGN_THRESHOLD}). The rejected attempts are shown above the photo. Try this photo again, or switch to Nano Banana 2.1 if Pro is selected.`,
       rejected);
   };
 
@@ -809,6 +827,7 @@ const App: React.FC = () => {
           stageSettings: item.stages?.settings,
           groundMode: item.stages?.groundMode,
           sentInWiderFrame: item.stages?.padded,
+          realFurniturePutBack: item.stages ? item.stages.furnitureRestored !== false : undefined,
           lawnReachesUpFrame: item.stages?.groundReach !== undefined && item.stages.groundReach < 1
             ? `${Math.round((1 - item.stages.groundReach) * 100)}%` : undefined,
           lawnShareOfFrame: item.stages?.groundShare !== undefined ? Math.round(item.stages.groundShare * 1000) / 1000 : undefined,
@@ -827,7 +846,7 @@ const App: React.FC = () => {
         app: { version: APP_VERSION, commit: APP_COMMIT, built: APP_BUILT },
         created: stamp.toISOString(),
         engine, backgroundModel: engineNames[engine], insertionMode, quality: settings.performanceSpeed, groundMode,
-        shareScenePhoto, relightPass, furnitureAngle: orientation.trim() || undefined,
+        shareScenePhoto, relightPass, keepMovedFurniture: keepMoved, furnitureAngle: orientation.trim() || undefined,
         gptImage: engine === 'gpt' ? { model: gptModel, detail: gptQuality } : undefined,
         sceneDescription: prompt.trim(),
         scene: activeScene ? { title: activeScene.title, model: activeScene.model, sourcePhoto: images.find(i => i.id === activeScene.sourceItemId)?.file.name } : undefined,
@@ -1097,6 +1116,11 @@ const App: React.FC = () => {
                     <option value="rebuild">Masked: repaint everything but the furniture</option>
                   </select>
                 </Field>
+              )}
+              {sceneFirst && (
+                <Toggle checked={keepMoved} disabled={busy || (engine !== 'gpt' && groundMode !== 'whole')} onChange={setKeepMoved}
+                  label="Keep it when the model moves the furniture"
+                  description="Uses the model's whole image with its own drawing of your furniture. Off: the photo is rejected and retried until the furniture lines up, so your real furniture can go back on top." />
               )}
               {sceneFirst && (
                 <Toggle checked={relightPass && engine !== 'gpt'} disabled={busy || engine === 'gpt'} onChange={setRelightPass}
