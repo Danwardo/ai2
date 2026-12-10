@@ -14,7 +14,7 @@ import {
 import { encodeCatalogueImage, imageFileExtension, generateSeoFilename, resizeImageToMax, urlToBase64 } from './services/imageProcessor';
 import { PhotoStages, RejectedAttempt, ImageItem, ReferenceScene, InsertionSettings, type GroundMode, type FurnitureInsertion } from './types';
 import { composeFurniture, getFurnitureCutout } from './services/furnitureCompositor';
-import { analysePhoto, compositeLocked, alignModel, makeEditMask, makeRegionMask, compositeFurniture, furnitureTouchesEdge, padPhoto, cropPadded } from './services/lockedComposite';
+import { analysePhoto, compositeLocked, alignModel, measureModel, makeEditMask, makeRegionMask, compositeFurniture, furnitureTouchesEdge, padPhoto, cropPadded } from './services/lockedComposite';
 import { ALIGN_THRESHOLD } from './services/registration';
 import { renderStages } from './services/stagedComposite';
 import { DEFAULT_STAGE_SETTINGS, type StageSettings } from './services/colourLogic';
@@ -60,8 +60,9 @@ const App: React.FC = () => {
   const [stageDefaults, setStageDefaults] = useState<StageSettings>(DEFAULT_STAGE_SETTINGS);
   const [gradeRefId, setGradeRefId] = useState<string | null>(null);
   const gradeRefRef = useRef<string | null>(null);
-  const [gradeStrength, setGradeStrength] = useState(60);
-  const gradeStrengthRef = useRef(60);
+  // Off by default: the model's image is kept exactly as it comes back. Raise it to match colour across a set.
+  const [gradeStrength, setGradeStrength] = useState(0);
+  const gradeStrengthRef = useRef(0);
   const restageVersions = useRef(new Map<string, number>());
   const restageTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   // The description stays between visits; it starts as the test scene.
@@ -92,7 +93,7 @@ const App: React.FC = () => {
     anchor: 'center',
     customPoint: { x: 50, y: 72 },
     scaleDepth: 'natural',
-    performanceSpeed: 'studio',
+    performanceSpeed: 'ultra',
     lockGroundShadows: true,
   });
 
@@ -287,6 +288,37 @@ const App: React.FC = () => {
       : { source, aspectRatio: item.aspectRatio, mask: makeRegionMask(analysis, 'garden'), region: 'garden',
           groundReach: analysis.groundReach, sceneImage };
     const rejected: RejectedAttempt[] = [];
+    if (used === 'whole' && !putBack) {
+      // The February method: one edit of the whole photo, and the model's image used exactly as it comes back.
+      // Nothing is warped, resized, pasted or re-saved; a wider frame is only cropped off again.
+      for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+        const generated = await generateEmptyScene(setting, settings.performanceSpeed, undefined, request, engine, onModel);
+        const framed = padded ? await cropPadded(generated) : generated;
+        // Measured for information: how closely the model's furniture follows the photo's.
+        const { scale, shiftX, shiftY, score } = await measureModel(analysis, framed);
+        const moved = score < ALIGN_THRESHOLD;
+        if (moved && !keepMoved) {
+          rejected.push({ url: generated, score, scale, shiftX, shiftY });
+          continue;
+        }
+        if (!gradeRefRef.current || !imagesRef.current.some(img => img.id === gradeRefRef.current)) {
+          gradeRefRef.current = item.id;
+          setGradeRefId(item.id);
+        }
+        // When the model re-composed a wider frame, its whole image is kept rather than a crop of it.
+        const resultImage = moved && padded ? generated : framed;
+        const stages = await renderPhotoStages(item, {
+          backgroundUrl: resultImage, modelUrl: resultImage, setting, keepGround, score,
+          alignment: { scale, shiftX, shiftY }, rawUrl: padded && !moved ? generated : undefined, padded,
+          masked: false, sceneShared: !!sceneImage, groundMode: used, furnitureRestored: false, moved,
+        }, stageSettings);
+        return { resultUrl: stages.finalUrl, stages, rejected };
+      }
+      const best = Math.max(...rejected.map(r => r.score));
+      throw new RejectedAttemptsError(
+        `The model moved the furniture ${ATTEMPTS} times (best match ${best.toFixed(2)}). Turn on "Keep it when the model moves the furniture" to keep its images.`,
+        rejected);
+    }
     for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
       // Garden pass (or the whole background in rebuild mode).
       const generated = await generateEmptyScene(setting, settings.performanceSpeed, undefined, request, engine, onModel);
@@ -466,7 +498,7 @@ const App: React.FC = () => {
     if (!scene?.sourceItemId || !shareScenePhoto || item.id === scene.sourceItemId) return undefined;
     let pending = scenePhotos.current.get(scene.id);
     if (!pending) {
-      pending = resizeImageToMax(scene.previewUrl, 1536, 0.92);
+      pending = resizeImageToMax(scene.previewUrl, 2048, 0.95);
       scenePhotos.current.set(scene.id, pending);
     }
     return pending;
@@ -1118,11 +1150,29 @@ const App: React.FC = () => {
                 </Field>
               )}
               {sceneFirst && (
+                <Toggle checked={keepMoved} disabled={busy || (engine !== 'gpt' && groundMode !== 'whole')} onChange={setKeepMoved}
+                  label="Keep it when the model moves the furniture"
+                  description="Uses the model's whole image with its own drawing of your furniture. Off: the photo is rejected and retried until the furniture lines up, so your real furniture can go back on top." />
+              )}
+              {activeImage?.model && engine === 'original' && activeImage.model === 'gemini-nano-banana-2.1' && (
+                <p className="text-xs text-amber-300/90">Nano Banana Pro was unavailable for this photo, so Nano Banana 2.1 was used.</p>
+              )}
+              {insertionMode === 'cutout' && activeImage && (
+                <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-400">
+                  <Button disabled={busy} onClick={() => cutoutInputRef.current?.click()}>Use my own transparent PNG cutout</Button>
+                  {activeImage.cutoutFile && <span>{activeImage.cutoutFile.name}</span>}
+                </div>
+              )}
+            </Section>
+
+            {(sceneFirst || !direct) && (
+              <Section title="Experimental" defaultOpen={false} aside="Not needed for normal use">
+              {sceneFirst && (
                 <Field label="Ground and camera"
                   hint={engine === 'gpt'
-                    ? 'GPT Image edits the whole photo in one go, then your real furniture goes back on top. Cut-off furniture is sent in a wider frame and cropped back.'
+                    ? 'GPT Image edits the whole photo in one go.'
                     : groundMode === 'whole'
-                    ? 'Nano Banana redraws the garden, lawn and light together, then your real furniture goes back on top. Photos with furniture cut off by the edge are sent in a wider frame and cropped back, so the camera stays put.'
+                    ? 'February\'s method: the model redraws the garden, lawn and light together in one edit, and its image is used exactly as it comes back.'
                     : groundMode === 'rebuild'
                     ? 'Masked: Nano Banana repaints everything but the furniture, so it chooses the camera height and tilt. Furniture may not sit right.'
                     : 'Masked, in separate passes: the new garden starts where your real lawn ends. Can look assembled.'}>
@@ -1141,11 +1191,6 @@ const App: React.FC = () => {
                   description="Exact to your photo, but it can't be sharper than your photo: small photos look soft next to the model's detail. Off: the model's own furniture is used when it lines up with your photo." />
               )}
               {sceneFirst && (
-                <Toggle checked={keepMoved} disabled={busy || (engine !== 'gpt' && groundMode !== 'whole')} onChange={setKeepMoved}
-                  label="Keep it when the model moves the furniture"
-                  description="Uses the model's whole image with its own drawing of your furniture. Off: the photo is rejected and retried until the furniture lines up, so your real furniture can go back on top." />
-              )}
-              {sceneFirst && (
                 <Toggle checked={relightPass && engine !== 'gpt'} disabled={busy || engine === 'gpt'} onChange={setRelightPass}
                   label="Relight the furniture for the garden"
                   description="An extra request per photo that relights your real furniture on the new background, for stage 3. Usually not needed with the whole-photo edit, which relights the furniture itself." />
@@ -1159,16 +1204,8 @@ const App: React.FC = () => {
                   </select>
                 </Field>
               )}
-              {activeImage?.model && engine === 'original' && activeImage.model === 'gemini-nano-banana-2.1' && (
-                <p className="text-xs text-amber-300/90">Nano Banana Pro was unavailable for this photo, so Nano Banana 2.1 was used.</p>
-              )}
-              {insertionMode === 'cutout' && activeImage && (
-                <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-400">
-                  <Button disabled={busy} onClick={() => cutoutInputRef.current?.click()}>Use my own transparent PNG cutout</Button>
-                  {activeImage.cutoutFile && <span>{activeImage.cutoutFile.name}</span>}
-                </div>
-              )}
-            </Section>
+              </Section>
+            )}
 
             {activeImage?.stages && activeImage.status === 'completed' && (
               <Section title="Adjust this photo" aside="No API cost">

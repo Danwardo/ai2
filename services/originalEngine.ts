@@ -40,7 +40,8 @@ export function originalBrief(description: string, reference?: {
       'Keep the framing exactly: the same zoom, crop and camera angle. Where furniture is cut off by the edge of the photo, keep it cut off in exactly the same place. Do not zoom out or show more of it.',
     ];
     return {
-      systemInstruction: undefined,
+      // February's compositor brief (the app's best results), reworded for gardens and without capitals.
+      systemInstruction: COMPOSITOR,
       text: [
         'Edit this real photograph.',
         ...framing,
@@ -115,6 +116,19 @@ export function originalBrief(description: string, reference?: {
  *
  * Part order follows Google's pattern for mask edits: brief, photo, mask sentence, mask.
  */
+/*
+ * From the February app (migrated_prompt_history), whose whole-photo edits on Nano Banana Pro at 4K gave
+ * the most realistic gardens: a compositor role with spatial rules, the photo sent whole, the result used
+ * as it came back.
+ */
+export const COMPOSITOR = [
+  'You are a high-precision photographic compositor. You replace the surroundings of real photographs of garden furniture while keeping a perfect spatial lock on the furniture.',
+  'The furniture keeps exactly the same size, position and proportion relative to the edges of the frame as in the original. Do not zoom, scale or move it.',
+  'Do not add chairs, tables, parasols, cushions or any other furniture or objects that are not in the original photograph.',
+  'Match the horizon line, tilt and focal length of the original photograph exactly.',
+  'When a second photograph is given, take only its garden, materials and light. Never copy its objects, furniture or camera angle.',
+].join('\n');
+
 export const MASK_SENTENCE = 'Apply the edit only inside the white region of the following mask.';
 
 export type BriefPart = { text: string } | { image: string };

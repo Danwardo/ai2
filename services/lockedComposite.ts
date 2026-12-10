@@ -316,9 +316,12 @@ export async function cropPadded(url: string, pad = PAD) {
   const image = await loadImage(url);
   const w = image.naturalWidth / (1 + 2 * pad);
   const h = image.naturalHeight / (1 + 2 * pad);
-  const out = canvasContext(Math.round(w), Math.round(h));
-  out.context.drawImage(image, (image.naturalWidth - w) / 2, (image.naturalHeight - h) / 2, w, h, 0, 0, out.canvas.width, out.canvas.height);
-  return out.canvas.toDataURL('image/jpeg', 0.95);
+  // Whole pixels, copied one to one: a crop, never a resample.
+  const cw = Math.round(w);
+  const ch = Math.round(h);
+  const out = canvasContext(cw, ch);
+  out.context.drawImage(image, Math.round((image.naturalWidth - cw) / 2), Math.round((image.naturalHeight - ch) / 2), cw, ch, 0, 0, cw, ch);
+  return out.canvas.toDataURL('image/jpeg', 0.97);
 }
 
 /** The real furniture (stage 1 cutout) on a lined-up background, at the background's size. For the relight pass. */
@@ -412,7 +415,15 @@ export async function compositeLocked(analysis: PhotoAnalysis, generatedUrl: str
  * returns its image redrawn so it lines up with the photo exactly, at output size. The photo's crop is
  * kept: anything the model added beyond the original frame falls outside again.
  */
-export async function alignModel(analysis: PhotoAnalysis, generatedUrl: string) {
+export async function measureModel(analysis: PhotoAnalysis, generatedUrl: string) {
+  return (await alignModel(analysis, generatedUrl, true)).alignment;
+}
+
+/**
+ * Lines the model's image up with the photo. With measureOnly, it only measures (the image is used as it is,
+ * so nothing is resampled or re-saved); otherwise it also redraws the image through the inverse transform.
+ */
+export async function alignModel(analysis: PhotoAnalysis, generatedUrl: string, measureOnly = false) {
   const generated = await loadImage(generatedUrl);
   const { image } = analysis;
   const aspect = image.naturalHeight / image.naturalWidth;
@@ -458,6 +469,7 @@ export async function alignModel(analysis: PhotoAnalysis, generatedUrl: string) 
     };
   });
   const alignment = findAlignment(levels);
+  if (measureOnly) return { url: generatedUrl, alignment, adjusted: false, width: generated.naturalWidth };
 
   // Redraw the model's image through the inverse of the measured zoom and shift, at output size.
   const originalLong = Math.max(image.naturalWidth, image.naturalHeight);

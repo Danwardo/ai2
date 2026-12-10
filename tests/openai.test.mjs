@@ -25,7 +25,8 @@ test('openAiBody: Sunburst, the whole-photo brief, photo then scene photo, JPEG 
   assert.equal(body.model, OPENAI_IMAGE_MODEL);
   assert.equal(body.model, 'gpt-image-2.5-sunburst');
   assert.deepEqual(body.images, [{ image_url: photo }, { image_url: scene }]);
-  assert.match(body.prompt, /^Edit this real photograph\./);
+  assert.match(body.prompt, /^You are a high-precision photographic compositor/);
+  assert.match(body.prompt, /Edit this real photograph\./);
   assert.match(body.prompt, /soft, blurred stretch of its edges/);
   assert.match(body.prompt, /Image 2 is another photograph of the same garden/);
   assert.equal(body.quality, 'high');

@@ -262,6 +262,9 @@ test('whole-photo edit: padded frame for cut-off furniture, camera tilt, scene p
   assert.match(padded, /complete the furniture where the photograph cuts it off/);
   assert.doesNotMatch(padded, /keep it cut off in exactly the same place/);
   assert.match(padded, /Keep this camera's position, height and tilt/);
+  const brief = originalBrief('A walled garden.', undefined, { ...product, refreshGround: true });
+  assert.match(brief.systemInstruction, /high-precision photographic compositor/);
+  assert.match(brief.systemInstruction, /Match the horizon line, tilt and focal length/);
   const client = fakeClient();
   await generateOriginal(client, { engine: 'original', description: 'g', imageSize: '2K', aspectRatio: '3:2',
     furniture: { ...product, refreshGround: true, sceneImage: scene } });

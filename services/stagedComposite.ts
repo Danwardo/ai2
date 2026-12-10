@@ -111,14 +111,20 @@ export async function renderStages(
     width: frame.canvas.width / frame.width, height: frame.canvas.height / frame.height,
   };
 
-  // The model moved the furniture and its image is kept as it is: no real furniture to put back,
-  // so stages 3 and 4 are the background unchanged and only the batch colour (stage 5) applies.
+  // The model's own image, used as it is: no real furniture to put back, so stages 3 and 4 are the
+  // background unchanged. It is not resized or re-saved; only the batch colour (stage 5), when it is on,
+  // redraws it, at its own full size.
   if (!restoreFurniture) {
-    const plain = canvasContext(width, height);
-    drawCover(plain.context, background, width, height);
-    const plainUrl = plain.canvas.toDataURL('image/jpeg', 0.95);
-    const { finalUrl, stats } = gradeStage(plain, width, height, plainUrl, grade);
-    return { cutoutUrl, colourUrl: plainUrl, edgesUrl: plainUrl, finalUrl, stats, cutoutBox };
+    const sample = canvasContext(256, Math.max(1, Math.round(256 * background.naturalHeight / background.naturalWidth)));
+    sample.context.drawImage(background, 0, 0, sample.canvas.width, sample.canvas.height);
+    const stats = gradeStats(sample.context.getImageData(0, 0, sample.canvas.width, sample.canvas.height).data);
+    if (!grade || grade.strength <= 0) {
+      return { cutoutUrl, colourUrl: backgroundUrl, edgesUrl: backgroundUrl, finalUrl: backgroundUrl, stats, cutoutBox };
+    }
+    const full = canvasContext(background.naturalWidth, background.naturalHeight);
+    full.context.drawImage(background, 0, 0);
+    const graded = gradeStage(full, background.naturalWidth, background.naturalHeight, backgroundUrl, grade);
+    return { cutoutUrl, colourUrl: backgroundUrl, edgesUrl: backgroundUrl, finalUrl: graded.finalUrl, stats: graded.stats, cutoutBox };
   }
 
   // Stage 3: carry the model's light on its furniture over to the real furniture.

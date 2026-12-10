@@ -41,19 +41,30 @@ export function stageList(item: ImageItem): StageView[] {
       list.push({ key: 'garden', label: 'Garden pass', url: s.gardenUrl, file: `${base}-2b-garden-pass`, previous: 'original' });
     }
     const realLawn = s.groundMode === 'refresh' && !s.gardenUrl;
-    const skipped = s.furnitureRestored === false ? (s.moved ? 'skipped (moved)' : "skipped (model's furniture)") : '';
-    list.push({ key: 'background', number: 2, label: realLawn ? 'Background, real lawn kept' : 'Background', url: s.backgroundUrl,
-      file: `${base}-2-background`, previous: s.gardenUrl ? 'garden' : 'original' });
+    // With the model's own image and no batch colour, the background is the result: shown once, as Result.
+    const untouched = s.furnitureRestored === false && s.finalUrl === s.backgroundUrl;
+    if (!untouched) {
+      list.push({ key: 'background', number: 2, label: realLawn ? 'Background, real lawn kept' : 'Background', url: s.backgroundUrl,
+        file: `${base}-2-background`, previous: s.gardenUrl ? 'garden' : 'original' });
+    }
     if (s.relightUrl) {
       const used = (s.relightScore ?? 0) >= ALIGN_THRESHOLD;
       list.push({ key: 'relight', label: used ? 'Relight pass' : `Relight pass (not used, match ${(s.relightScore ?? 0).toFixed(2)})`,
         url: s.relightUrl, file: `${base}-2c-relight-pass`, previous: 'background', rejected: !used });
     }
-    list.push(
-      { key: 'colour', number: 3, label: skipped ? `Colour cast, ${skipped}` : 'Colour cast', url: s.colourUrl, file: `${base}-3-colour-cast`, previous: 'background' },
-      { key: 'edges', number: 4, label: skipped ? `Edges, ${skipped}` : 'Edges and shadows', url: s.edgesUrl, file: `${base}-4-edges-shadows`, previous: 'colour' },
-      { key: 'final', number: 5, label: 'Batch colour', url: s.finalUrl, file: `${base}-5-final`, previous: 'edges' },
-    );
+    if (s.furnitureRestored === false) {
+      // The model's own image, used as it came back: stages 3 and 4 do not apply, and 5 only when the
+      // batch colour is on.
+      const graded = s.finalUrl !== s.backgroundUrl;
+      list.push({ key: 'final', number: graded ? 5 : undefined, label: graded ? 'Batch colour' : s.moved ? 'Result (furniture moved)' : 'Result',
+        url: s.finalUrl, file: `${base}-5-final`, previous: graded ? 'background' : 'original' });
+    } else {
+      list.push(
+        { key: 'colour', number: 3, label: 'Colour cast', url: s.colourUrl, file: `${base}-3-colour-cast`, previous: 'background' },
+        { key: 'edges', number: 4, label: 'Edges and shadows', url: s.edgesUrl, file: `${base}-4-edges-shadows`, previous: 'colour' },
+        { key: 'final', number: 5, label: 'Batch colour', url: s.finalUrl, file: `${base}-5-final`, previous: 'edges' },
+      );
+    }
   } else if (item.resultUrl) {
     list.push({ key: 'result', label: 'Result', url: item.resultUrl, file: `${base}-result`, previous: 'original' });
   }
