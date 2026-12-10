@@ -140,6 +140,11 @@ export interface ReferenceScene {
   sourceItemId?: string;
   /** Written description of the location, used instead of an image so each photo gets its own perspective. */
   sceneText?: string;
+  /**
+   * Where the furniture starts in the scene photo, as a share of its height from the top. Only the garden
+   * above it is sent to the other photos: with the chairs in view, Nano Banana copied their layout.
+   */
+  gardenTop?: number;
   id: string;
   title: string;
   previewUrl: string;

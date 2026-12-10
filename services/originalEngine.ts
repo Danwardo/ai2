@@ -52,7 +52,7 @@ export function originalBrief(description: string, reference?: {
         'Keep this camera\'s position, height and tilt: the new ground runs back from the furniture at the same angle as the ground in the photograph, and everything behind it is seen from that height, with matching perspective and horizon.',
         'Keep the direction of the light as in the photograph, and its focus, background blur, grain and contrast, so the result looks like one untouched frame from the same camera.',
         'Add no furniture, people or props.',
-        ...(product.sceneImage ? ['Image 2 is another photograph of the same garden, taken from a different position. Recreate that garden here: its walls, planting, flower colours, lawn and light, as this camera would see them. Do not copy its camera angle, framing or furniture.'] : []),
+        ...(product.sceneImage ? ['Image 2 is a strip of the same garden, cut from above the furniture in another photograph. Recreate that garden here: its walls, planting, flower colours and light, as this camera would see them. Image 1\'s furniture, its arrangement and its camera stay exactly as they are in image 1.'] : []),
       ].join('\n'),
     };
   }

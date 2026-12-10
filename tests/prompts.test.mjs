@@ -272,5 +272,5 @@ test('whole-photo edit: padded frame for cut-off furniture, camera tilt, scene p
   assert.equal(client.calls[0].model, 'gemini-3-pro-image');
   assert.equal(parts[0].inlineData.data, 'AA==');
   assert.equal(parts[1].inlineData.data, 'U0NFTkU=');
-  assert.match(parts[2].text, /Image 2 is another photograph of the same garden/);
+  assert.match(parts[2].text, /Image 2 is a strip of the same garden, cut from above the furniture/);
 });

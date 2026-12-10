@@ -14,7 +14,7 @@ import {
 import { encodeCatalogueImage, imageFileExtension, generateSeoFilename, resizeImageToMax, urlToBase64 } from './services/imageProcessor';
 import { PhotoStages, RejectedAttempt, ImageItem, ReferenceScene, InsertionSettings, type GroundMode, type FurnitureInsertion } from './types';
 import { composeFurniture, getFurnitureCutout } from './services/furnitureCompositor';
-import { analysePhoto, compositeLocked, alignModel, measureModel, makeEditMask, makeRegionMask, compositeFurniture, furnitureTouchesEdge, padPhoto, cropPadded } from './services/lockedComposite';
+import { analysePhoto, compositeLocked, alignModel, measureModel, cropTopStrip, makeEditMask, makeRegionMask, compositeFurniture, furnitureTouchesEdge, padPhoto, cropPadded } from './services/lockedComposite';
 import { ALIGN_THRESHOLD } from './services/registration';
 import { renderStages } from './services/stagedComposite';
 import { DEFAULT_STAGE_SETTINGS, type StageSettings } from './services/colourLogic';
@@ -44,6 +44,9 @@ function gardenSpot(index: number) {
 }
 
 /** A photo whose Nano Banana results could not be lined up; keeps them so they can be inspected. */
+/** The garden strip above the furniture must be at least this share of the scene photo's height. */
+const MIN_GARDEN_STRIP = 0.1;
+
 class RejectedAttemptsError extends Error {
   constructor(message: string, readonly attempts: RejectedAttempt[]) {
     super(message);
@@ -494,11 +497,12 @@ const App: React.FC = () => {
 
   // The scene photo, sent with every other photo when "Show the model the scene photo" is on.
   const scenePhotos = useRef(new Map<string, Promise<string>>());
+  // Only the garden: the strip of the scene photo above its furniture, so there are no chairs to copy.
   const sceneImageFor = async (scene: ReferenceScene | null, item: ImageItem) => {
-    if (!scene?.sourceItemId || !shareScenePhoto || item.id === scene.sourceItemId) return undefined;
+    if (!scene?.sourceItemId || !shareScenePhoto || item.id === scene.sourceItemId || scene.gardenTop === undefined) return undefined;
     let pending = scenePhotos.current.get(scene.id);
     if (!pending) {
-      pending = resizeImageToMax(scene.previewUrl, 2048, 0.95);
+      pending = cropTopStrip(scene.previewUrl, scene.gardenTop * 0.97, 2048);
       scenePhotos.current.set(scene.id, pending);
     }
     return pending;
@@ -563,11 +567,15 @@ const App: React.FC = () => {
       firstDone = true;
       // With "Show the model the scene photo" on, the scene photo itself is sent (the mask stops it being
       // pasted in as a backdrop). Otherwise the place is shared as words.
-      const sceneText = shareScenePhoto && stages ? undefined : await describeScene(result);
+      // The garden above the furniture is what the other photos are shown. Too thin a strip (or a photo whose
+      // furniture moved) and the garden is described in words instead.
+      const top = stages && !stages.moved ? stages.cutoutBox?.top : undefined;
+      const gardenTop = top !== undefined && top >= MIN_GARDEN_STRIP ? top : undefined;
+      const sceneText = shareScenePhoto && gardenTop !== undefined ? undefined : await describeScene(result);
       const scene: ReferenceScene = {
         id: crypto.randomUUID(),
         title: 'Scene from ' + item.file.name.replace(/\.[^.]+$/, ''),
-        model, description, previewUrl: result, base64: result, sourceItemId: item.id, sceneText,
+        model, description, previewUrl: result, base64: result, sourceItemId: item.id, sceneText, gardenTop,
       };
       setUseInspiration(false);
       setActiveScene(scene);
@@ -634,7 +642,7 @@ const App: React.FC = () => {
         setProgress('Placing the furniture in the scene…');
       }
       // Shared as words: describe the scene photo once, if that has not been done.
-      if (scene?.sourceItemId && !shareScenePhoto && !scene.sceneText) {
+      if (scene?.sourceItemId && (!shareScenePhoto || scene.gardenTop === undefined) && !scene.sceneText) {
         setProgress('Describing the scene…');
         scene = { ...scene, sceneText: await describeScene(scene.previewUrl) };
         setActiveScene(scene);

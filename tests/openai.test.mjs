@@ -28,7 +28,7 @@ test('openAiBody: Sunburst, the whole-photo brief, photo then scene photo, JPEG 
   assert.match(body.prompt, /^You are a high-precision photographic compositor/);
   assert.match(body.prompt, /Edit this real photograph\./);
   assert.match(body.prompt, /soft, blurred stretch of its edges/);
-  assert.match(body.prompt, /Image 2 is another photograph of the same garden/);
+  assert.match(body.prompt, /Image 2 is a strip of the same garden, cut from above the furniture/);
   assert.equal(body.quality, 'high');
   assert.equal(body.output_format, 'jpeg');
   assert.match(body.prompt, /unretouched photograph from a real camera/);

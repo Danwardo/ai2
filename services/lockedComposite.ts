@@ -311,6 +311,16 @@ export function padPhoto(analysis: PhotoAnalysis, pad = PAD) {
   return out.canvas.toDataURL('image/jpeg', 0.95);
 }
 
+/** The top `fraction` of an image (the garden above the furniture), at most `maxWidth` wide, as a JPEG. */
+export async function cropTopStrip(url: string, fraction: number, maxWidth: number) {
+  const image = await loadImage(url);
+  const sh = Math.max(1, Math.round(image.naturalHeight * fraction));
+  const k = Math.min(1, maxWidth / image.naturalWidth);
+  const out = canvasContext(Math.round(image.naturalWidth * k), Math.max(1, Math.round(sh * k)));
+  out.context.drawImage(image, 0, 0, image.naturalWidth, sh, 0, 0, out.canvas.width, out.canvas.height);
+  return out.canvas.toDataURL('image/jpeg', 0.95);
+}
+
 /** Crops the border added by padPhoto off the model's result, at full resolution. */
 export async function cropPadded(url: string, pad = PAD) {
   const image = await loadImage(url);
