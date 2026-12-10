@@ -34,6 +34,10 @@ export interface PhotoStages {
   alignment?: { scale: number; shiftX: number; shiftY: number };
   /** Nano Banana's image as returned, when it had to be lined up. */
   rawUrl?: string;
+  /** The wider frame cropped back to the photo's own framing (kept so the choice can be switched back). */
+  croppedUrl?: string;
+  /** The model's whole wider frame is used as the result instead of the crop ("no crop"). */
+  wide?: boolean;
   /** The ground mode used (after falling back to rebuild when no ground was found). */
   groundMode?: GroundMode;
   /** How far down the frame the real ground ends (0 top, 1 bottom), and its share of the frame. */

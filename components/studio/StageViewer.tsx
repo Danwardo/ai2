@@ -24,6 +24,8 @@ interface StageViewerProps {
   footer?: React.ReactNode;
   /** This photo is the batch colour reference (its stage 5 equals stage 4). */
   isReference?: boolean;
+  /** Switch between the crop and the model's whole wider frame ("no crop"). */
+  onWideFrame?: (wide: boolean) => void;
 }
 
 /** Amplified difference between two images, so small changes between stages are visible. */
@@ -59,7 +61,7 @@ const extensionOf = (url: string) =>
  */
 const StageViewer: React.FC<StageViewerProps> = ({
   item, stage, onStage, stale, progress, busy, primaryLabel, onPrimary, primaryDisabled,
-  onRegenerateBackground, onDownload, downloadLabel, canDownload, onAdd, onDropFiles, footer, isReference,
+  onRegenerateBackground, onDownload, downloadLabel, canDownload, onAdd, onDropFiles, footer, isReference, onWideFrame,
 }) => {
   const [compare, setCompare] = useState(false);
   const [showChanges, setShowChanges] = useState(false);
@@ -191,6 +193,25 @@ const StageViewer: React.FC<StageViewerProps> = ({
             <span>Took <span className="tabular">{(item.processingTimeMs / 1000).toFixed(1)}</span> s</span>
           )}
         </div>
+        {onWideFrame && item.status === 'completed' && item.stages?.furnitureRestored === false &&
+          item.stages.rawUrl && item.stages.croppedUrl && (
+          <fieldset className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <legend className="sr-only">Framing of the result</legend>
+            <span className="text-sm text-neutral-300">Framing</span>
+            <span className="inline-flex overflow-hidden rounded border border-neutral-600">
+              {([[false, 'As photographed'], [true, 'Wider, no crop']] as const).map(([wide, label]) => (
+                <button key={label} type="button" aria-pressed={!!item.stages?.wide === wide}
+                  onClick={() => onWideFrame(wide)}
+                  className={`px-3 py-1.5 text-sm ${!!item.stages?.wide === wide ? 'bg-teak-500 text-neutral-950' : 'text-neutral-200 hover:bg-neutral-700'}`}>
+                  {label}
+                </button>
+              ))}
+            </span>
+            <span className="text-xs text-neutral-400">
+              {item.stages.wide ? 'The model\'s whole image: more of the garden, furniture smaller in the frame.' : 'Cropped back to your photo\'s framing.'}
+            </span>
+          </fieldset>
+        )}
         {list.length > 1 && (
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <label className="flex items-center gap-2 text-sm text-neutral-300">

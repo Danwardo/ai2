@@ -26,6 +26,10 @@ import { stageList, baseName, type StageKey } from './components/studio/stages';
 import { createZip, dataUrlBytes, dataUrlExtension, type ZipEntry } from './services/zip';
 import { APP_VERSION, APP_COMMIT, APP_BUILT } from './services/version';
 import { loadTestPhotos, DEFAULT_SCENE_DESCRIPTION, readSetting, writeSetting } from './services/testPhotos';
+import { isWordPress, wordpress } from './services/wordpress';
+import { useWordPressBatch } from './components/wordpress/useWordPressBatch';
+import ProductsScreen from './components/wordpress/ProductsScreen';
+import ReviewScreen from './components/wordpress/ReviewScreen';
 
 const GARDEN_SPOTS = [
   'Move to the edge of the lawn beside the planted border. Frame across the lawn, with planting much closer to one side of the camera.',
@@ -43,10 +47,10 @@ function gardenSpot(index: number) {
   return repeat === 0 ? spot : `${spot} Use another position in that area for photo ${index + 1}, with a different foreground and sightline.`;
 }
 
-/** A photo whose Nano Banana results could not be lined up; keeps them so they can be inspected. */
 /** The garden strip above the furniture must be at least this share of the scene photo's height. */
 const MIN_GARDEN_STRIP = 0.1;
 
+/** A photo whose Nano Banana results could not be lined up; keeps them so they can be inspected. */
 class RejectedAttemptsError extends Error {
   constructor(message: string, readonly attempts: RejectedAttempt[]) {
     super(message);
@@ -85,7 +89,9 @@ const App: React.FC = () => {
   // when it lines up, was sharper and sat in the scene better than the (often smaller) photo enlarged.
   const [putBack, setPutBack] = useState(() => readSetting('put-back') === 'on');
   useEffect(() => writeSetting('put-back', putBack ? 'on' : 'off'), [putBack]);
-  const [openWithTestPhotos, setOpenWithTestPhotos] = useState(() => readSetting('test-photos') !== 'off');
+  // In WordPress the photos come from the products, so the test photos are opt-in there.
+  const [openWithTestPhotos, setOpenWithTestPhotos] = useState(() =>
+    isWordPress ? readSetting('test-photos') === 'on' : readSetting('test-photos') !== 'off');
   useEffect(() => writeSetting('test-photos', openWithTestPhotos ? 'on' : 'off'), [openWithTestPhotos]);
   
   // Reference Scene state
@@ -168,10 +174,7 @@ const App: React.FC = () => {
     await addFiles(files);
   };
 
-  const addFiles = async (files: File[]) => {
-    if (files.length === 0) return;
-
-    const newItems: ImageItem[] = await Promise.all(
+  const makeItems = (files: File[]): Promise<ImageItem[]> => Promise.all(
       files.map(async (file) => {
         const url = URL.createObjectURL(file);
         const { aspectRatio, longEdge } = await new Promise<{ aspectRatio: SupportedAspectRatio; longEdge?: number }>((resolve) => {
@@ -193,6 +196,9 @@ const App: React.FC = () => {
       })
     );
 
+  const addFiles = async (files: File[]) => {
+    if (files.length === 0) return;
+    const newItems = await makeItems(files);
     setImages(prev => [...prev, ...newItems]);
     if (!activeId && newItems.length > 0) {
       setActiveId(newItems[0].id);
@@ -221,7 +227,9 @@ const App: React.FC = () => {
   // Send the real photo file whenever possible: no resizing or re-compression before the model sees it.
   const prepareSource = (item: ImageItem) => {
     const turbo = settings.performanceSpeed === 'turbo';
-    const canUseOriginal = !turbo && item.file.size <= 8 * 1024 * 1024 &&
+    // Through WordPress the photo travels in a request to your own server first, so keep it under the
+    // request size most hosts' firewalls allow; larger files are re-saved at 3072 px, quality 0.98.
+    const canUseOriginal = !turbo && item.file.size <= (isWordPress ? 6 : 8) * 1024 * 1024 &&
       ['image/jpeg', 'image/png', 'image/webp'].includes(item.file.type);
     return canUseOriginal ? fileToBase64(item.file)
       : resizeImageToMax(item.previewUrl, turbo ? 1536 : 3072, turbo ? 0.94 : 0.98);
@@ -313,6 +321,7 @@ const App: React.FC = () => {
         const stages = await renderPhotoStages(item, {
           backgroundUrl: resultImage, modelUrl: resultImage, setting, keepGround, score,
           alignment: { scale, shiftX, shiftY }, rawUrl: padded && !moved ? generated : undefined, padded,
+          croppedUrl: padded && !moved ? framed : undefined,
           masked: false, sceneShared: !!sceneImage, groundMode: used, furnitureRestored: false, moved,
         }, stageSettings);
         return { resultUrl: stages.finalUrl, stages, rejected };
@@ -449,6 +458,21 @@ const App: React.FC = () => {
       console.error('Re-rendering the stages failed.', error);
       setActionError(error instanceof Error ? error.message : 'Re-rendering the stages failed.');
     }
+  };
+
+  /**
+   * "No crop": use the model's whole wider frame as this photo's result, or go back to the crop. Only for
+   * photos sent in a wider frame whose furniture stayed put. No API call; the batch colour is re-applied.
+   */
+  const setWideFrame = (id: string, wide: boolean) => {
+    const item = imagesRef.current.find(img => img.id === id);
+    const s = item?.stages;
+    if (!s?.rawUrl || !s.croppedUrl || s.furnitureRestored !== false || !!s.wide === wide) return;
+    const url = wide ? s.rawUrl : s.croppedUrl;
+    const stages = { ...s, wide, backgroundUrl: url, modelUrl: url, finalUrl: url };
+    imagesRef.current = imagesRef.current.map(img => img.id === id ? { ...img, stages, resultUrl: url, seoKeywords: '' } : img);
+    setImages(prev => prev.map(img => img.id === id && img.stages ? { ...img, stages, resultUrl: url, seoKeywords: '' } : img));
+    void restage(id);
   };
 
   /** The reference first, then every other photo, so stage 5 matches the latest reference. */
@@ -758,6 +782,41 @@ const App: React.FC = () => {
     }
   };
 
+  // ---- WordPress batches -----------------------------------------------------------------------
+  // Each product goes through exactly the Go flow above: its photos replace the studio's, its scene
+  // description is set, and Go runs. The studio's state has to be rendered before Go reads it.
+  const renderWaiters = useRef<(() => void)[]>([]);
+  const [, setRenderTick] = useState(0);
+  useEffect(() => {
+    if (renderWaiters.current.length) renderWaiters.current.splice(0).forEach(resolve => resolve());
+  });
+  const afterRender = () => new Promise<void>(resolve => {
+    renderWaiters.current.push(resolve);
+    setRenderTick(tick => tick + 1);
+  });
+  const runSceneActionRef = useRef(runSceneAction);
+  runSceneActionRef.current = runSceneAction;
+
+  const runProduct = async (files: File[], description: string) => {
+    const items = await makeItems(files);
+    setImages(items);
+    setActiveId(items[0]?.id ?? null);
+    setActiveScene(null);
+    setPrompt(description);
+    setActionError('');
+    gradeRefRef.current = null;
+    setGradeRefId(null);
+    await afterRender();
+    await runSceneActionRef.current(items);
+    await afterRender();
+    return items.map(item => imagesRef.current.find(img => img.id === item.id) ?? item);
+  };
+
+  const [view, setView] = useState<'products' | 'studio' | 'review'>(isWordPress ? 'products' : 'studio');
+  const [reviewCount, setReviewCount] = useState(0);
+  const [savedTick, setSavedTick] = useState(0);
+  const wpBatch = useWordPressBatch(runProduct, () => setSavedTick(tick => tick + 1));
+
   const handleBulkGenerate = () => runSceneAction(
     images.filter(item => item.compositionKey !== currentKey || item.status !== 'completed'),
   );
@@ -885,6 +944,7 @@ const App: React.FC = () => {
           stageSettings: item.stages?.settings,
           groundMode: item.stages?.groundMode,
           sentInWiderFrame: item.stages?.padded,
+          wideFrameUsed: item.stages?.wide || undefined,
           realFurniturePutBack: item.stages ? item.stages.furnitureRestored !== false : undefined,
           lawnReachesUpFrame: item.stages?.groundReach !== undefined && item.stages.groundReach < 1
             ? `${Math.round((1 - item.stages.groundReach) * 100)}%` : undefined,
@@ -964,13 +1024,26 @@ const App: React.FC = () => {
   return (
     <div className="flex h-screen flex-col bg-neutral-900 text-neutral-100">
       <header className="flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-neutral-800 px-4 py-2">
-        <div className="flex items-baseline gap-3">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <h1 className="text-lg font-semibold tracking-tight" style={{ fontStretch: '88%' }}>Scene Studio</h1>
           <span className="tabular text-xs text-neutral-400" title={APP_BUILT ? `Built ${new Date(APP_BUILT).toLocaleString('en-GB')}` : undefined}>
             v{APP_VERSION} ({APP_COMMIT})
           </span>
+          {wordpress && (
+            <nav aria-label="Views" className="ml-2 flex items-baseline gap-1 self-center">
+              {([['products', 'Products'], ['studio', 'Studio'], ['review', reviewCount ? `Review (${reviewCount})` : 'Review']] as const).map(([key, label]) => (
+                <button key={key} type="button" aria-current={view === key ? 'page' : undefined} onClick={() => setView(key)}
+                  className={`rounded px-3 py-1.5 text-sm ${view === key ? 'bg-neutral-800 text-neutral-100' : 'text-neutral-400 hover:text-neutral-100'}`}>
+                  {label}
+                </button>
+              ))}
+            </nav>
+          )}
         </div>
-        <div className="flex items-center gap-2">
+        {wordpress && view !== 'studio' && (
+          <a href={wordpress.adminUrl} className="text-sm text-neutral-400 hover:text-neutral-100">Back to WordPress</a>
+        )}
+        <div className={`flex items-center gap-2 ${view === 'studio' ? '' : 'hidden'}`}>
           {busy && progress && <span role="status" className="hidden max-w-xs truncate text-xs text-teak-300 md:inline">{progress}</span>}
           <Button onClick={() => fileInputRef.current?.click()}>Add photos</Button>
           <span className="hidden sm:block">
@@ -985,7 +1058,56 @@ const App: React.FC = () => {
         </div>
       </header>
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[17rem_minmax(0,1fr)_23rem] lg:overflow-hidden">
+      {wordpress && wpBatch.jobs.length > 0 && (
+        <div role="status" className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-neutral-800 bg-neutral-950 px-4 py-2 text-sm">
+          {wpBatch.running ? (
+            <span className="text-neutral-200">
+              Product <span className="tabular">{Math.max(1, wpBatch.current + 1)}</span> of <span className="tabular">{wpBatch.jobs.length}</span>
+              {wpBatch.current >= 0 && <>: {wpBatch.jobs[wpBatch.current].product.name}</>}
+              <span className="text-teak-300"> {wpBatch.jobs[wpBatch.current]?.message || (busy && progress) || ''}</span>
+            </span>
+          ) : (
+            <span className="text-neutral-200">
+              Batch finished: <span className="tabular">{wpBatch.jobs.reduce((n, job) => n + job.saved, 0)}</span> photos ready for review
+              {wpBatch.jobs.some(job => job.failed) && <>, <span className="tabular">{wpBatch.jobs.reduce((n, job) => n + job.failed, 0)}</span> did not come out</>}
+              {wpBatch.jobs.some(job => job.status === 'stopped') && ', stopped early'}.
+            </span>
+          )}
+          <details className="text-xs text-neutral-400">
+            <summary className="cursor-pointer">Products</summary>
+            <ol className="mt-1 space-y-0.5">
+              {wpBatch.jobs.map(job => (
+                <li key={job.product.id}>
+                  {job.product.name}: {{ waiting: 'waiting', running: 'running', saving: 'saving', done: `${job.saved} saved`, failed: 'failed', stopped: 'not started' }[job.status]}
+                  {job.failed > 0 && job.status === 'done' && `, ${job.failed} did not come out`}
+                  {job.message && job.status !== 'running' && job.status !== 'saving' && <span className="text-red-300"> {job.message}</span>}
+                </li>
+              ))}
+            </ol>
+          </details>
+          <span className="ml-auto flex items-center gap-2">
+            {wpBatch.running && (
+              <Button disabled={wpBatch.stopping} onClick={wpBatch.stop}>{wpBatch.stopping ? 'Stopping after this product' : 'Stop after this product'}</Button>
+            )}
+            {view !== 'review' && <Button onClick={() => setView('review')}>Review{reviewCount ? ` (${reviewCount})` : ''}</Button>}
+            {!wpBatch.running && <Button variant="quiet" onClick={wpBatch.clear}>Dismiss</Button>}
+          </span>
+        </div>
+      )}
+
+      {wordpress && (
+        <div className={view === 'products' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
+          <ProductsScreen batch={wpBatch} hasKey={wordpress.hasKey} settingsUrl={wordpress.settingsUrl}
+            studioDescription={prompt} studioBusy={busy} onStarted={() => setView('studio')} />
+        </div>
+      )}
+      {wordpress && (
+        <div className={view === 'review' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
+          <ReviewScreen refreshKey={savedTick} onCount={setReviewCount} />
+        </div>
+      )}
+
+      <div className={`${view === 'studio' ? 'grid' : 'hidden'} min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[17rem_minmax(0,1fr)_23rem] lg:overflow-hidden`}>
         <PhotoRail
           images={images}
           activeId={activeId}
@@ -1019,6 +1141,7 @@ const App: React.FC = () => {
           onAdd={() => fileInputRef.current?.click()}
           onDropFiles={files => void addFiles(files)}
           isReference={!!activeImage && gradeRefId === activeImage.id}
+          onWideFrame={wide => activeImage && setWideFrame(activeImage.id, wide)}
           footer={activeImage?.resultUrl && !activeStale && insertionMode === 'nano' && (
             <>
               {(['original', 'gpt', 'hybrid', 'current'] as const).map(other => {
@@ -1119,10 +1242,10 @@ const App: React.FC = () => {
                 <select value={insertionMode === 'cutout' ? 'cutout' : engine} disabled={busy} className={inputClass}
                   onChange={event => switchMethod(event.target.value as Engine | 'cutout')}>
                   <option value="original">Nano Banana Pro (recommended)</option>
-                  <option value="gpt">GPT Image 2.5 Sunburst (OpenAI, needs a key)</option>
+                  {!isWordPress && <option value="gpt">GPT Image 2.5 Sunburst (OpenAI, needs a key)</option>}
                   <option value="hybrid">Nano Banana 2.1 (faster, lower quality)</option>
-                  <option value="current">Previous: detailed instructions with a review pass</option>
-                  <option value="cutout">Exact cutout on a generated background</option>
+                  {!isWordPress && <option value="current">Previous: detailed instructions with a review pass</option>}
+                  {!isWordPress && <option value="cutout">Exact cutout on a generated background</option>}
                 </select>
               </Field>
               {engine === 'gpt' && insertionMode === 'nano' && (

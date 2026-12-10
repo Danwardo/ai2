@@ -21,6 +21,9 @@ function canvasContext(width: number, height: number) {
 
 /** Points the in-browser model runtime at the bundled WebAssembly files. */
 export function configureRuntime(env: { backends: { onnx?: { wasm?: { wasmPaths?: unknown; proxy?: boolean } } } }) {
+  // The WordPress build loads the library from its CDN and keeps its defaults (runtime files from the same
+  // CDN, on the main thread), so there is nothing bundled to point at.
+  if (!runtimeModuleUrl) return;
   const wasm = env.backends.onnx?.wasm;
   if (wasm) {
     wasm.wasmPaths = {

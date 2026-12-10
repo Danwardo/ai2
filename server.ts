@@ -1,6 +1,7 @@
-import { generateOriginal, describeScene } from './services/originalGenerate.ts';
+import { generateOriginal, describeScene, IMAGE_SIZES, ASPECT_RATIOS } from './services/originalGenerate.ts';
 import { finalImage } from './services/modelResponse.ts';
 import { generateOpenAI } from './services/openaiGenerate.ts';
+import { SEO_NAMING_INSTRUCTION, seoNamingPrompt, cleanKeywords } from './services/seoNaming.ts';
 import path from 'node:path';
 import express from 'express';
 import { GoogleGenAI } from '@google/genai';
@@ -60,11 +61,9 @@ app.post('/api/scene/generate', async (req, res) => {
       return;
     }
 
-    const sizeMap: Record<string, string> = { turbo: '1K', studio: '2K', ultra: '4K' };
-    const imageSize = sizeMap[speed] || '1K';
-    const allowedRatios = ['1:1', '3:2', '2:3', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9'];
+    const imageSize = IMAGE_SIZES[speed] || '1K';
     const ratio = furniture?.aspectRatio || requestedRatio;
-    const aspectRatio = ratio && allowedRatios.includes(ratio) ? ratio : '4:3';
+    const aspectRatio = ratio && ASPECT_RATIOS.includes(ratio) ? ratio : '4:3';
     if (engine !== 'current' && !furniture?.backgroundOnly) {
       const inputs = [furniture?.source, reference?.source, furniture?.mask, furniture?.sceneImage].filter((x): x is string => x !== undefined);
       if ((furniture && !furniture.source) || (reference && !reference.source) ||
@@ -256,36 +255,13 @@ app.post('/api/seo/keywords', async (req, res) => {
       return;
     }
 
-    const systemInstruction = `Write one short British English filename for this finished furniture photograph.
-Start with the specific product type and recognisable design or material. Add a distinctive visible feature of this particular scene, such as a lavender border, stone terrace or shaded lawn. Use the suggested emphasis only when visible. For a detail shot name the visible detail. Never transcribe personal engravings, invent dimensions or include generic marketing words. Return only 5 to 10 lowercase words joined with hyphens, without an extension.`;
-
     const { data, mimeType } = parseDataUrl(imageContent);
     const result = await getGenAIClient().models.generateContent({
       model: TEXT_MODEL_NAME,
-      contents: [
-        {
-          inlineData: {
-            data,
-            mimeType,
-          },
-        },
-        `Suggested emphasis: ${prompt || 'setting'}. Describe the supplied image.`,
-      ],
-      config: {
-        systemInstruction,
-      },
+      contents: [{ inlineData: { data, mimeType } }, seoNamingPrompt(prompt)],
+      config: { systemInstruction: SEO_NAMING_INSTRUCTION },
     });
-
-    const text = result.text || '';
-    const keywords = text
-      .trim()
-      .toLowerCase()
-      .replace(/\.(webp|png|jpe?g)\b/g, '')
-      .replace(/[^a-z0-9]+/g, '-')
-      .split('-')
-      .filter(Boolean)
-      .slice(0, 10)
-      .join('-');
+    const keywords = cleanKeywords(result.text || '');
 
     res.json({ keywords });
   } catch (err) {

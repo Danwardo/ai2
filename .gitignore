@@ -26,3 +26,7 @@ dist-ssr
 # Batch test results
 test-output/
 test-photos/
+
+# WordPress plugin build output
+wordpress/ottena-scene-studio/app/
+dist-wordpress/
