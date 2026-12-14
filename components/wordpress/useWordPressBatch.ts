@@ -1,18 +1,23 @@
 import { useRef, useState } from 'react';
-import type { ImageItem } from '../../types';
-import { saveResult, type WpImage, type WpProduct } from '../../services/wordpress';
+import type { ImageItem, WordPressLink } from '../../types';
+import type { WpImage, WpProduct } from '../../services/wordpress';
+import { sendToReview, isAccountProblem } from './sendToReview';
 
-/** Runs one product's photos through the studio's own Go flow and returns them, finished, in the same order. */
-export type RunProduct = (files: File[], description: string) => Promise<ImageItem[]>;
+/**
+ * Runs one product's photos through the studio's own Go flow and returns them, finished, in the same order.
+ * Each studio photo keeps its link to the product photo it came from.
+ */
+export type RunProduct = (files: File[], description: string, links: WordPressLink[]) => Promise<ImageItem[]>;
 
 export interface BatchJob {
   product: WpProduct;
   images: WpImage[];
   description: string;
   status: 'waiting' | 'running' | 'saving' | 'done' | 'failed' | 'stopped';
-  /** Photos saved for review, and photos that did not come out. */
+  /** Photos saved for review, photos that failed, and photos never attempted (an earlier step failed). */
   saved: number;
   failed: number;
+  notMade: number;
   message?: string;
 }
 
@@ -24,31 +29,7 @@ async function photoFile(image: WpImage) {
   return new File([blob], image.filename || `image-${image.id}.jpg`, { type: blob.type || 'image/jpeg' });
 }
 
-/**
- * A JPEG for the media library. JPEGs (the cropped results) go as they are; PNGs from the model are
- * converted once, at high quality and full size.
- */
-async function forUpload(url: string) {
-  if (url.startsWith('data:image/jpeg')) return url;
-  const image = new Image();
-  image.src = url;
-  await image.decode();
-  const canvas = document.createElement('canvas');
-  canvas.width = image.naturalWidth;
-  canvas.height = image.naturalHeight;
-  canvas.getContext('2d')!.drawImage(image, 0, 0);
-  return canvas.toDataURL('image/jpeg', 0.95);
-}
-
-/** The result to save, and the model's whole wider frame when the photo was sent in one (the "no crop" choice). */
-function variants(item: ImageItem) {
-  const s = item.stages;
-  const main = s?.croppedUrl && s.wide ? s.croppedUrl : item.resultUrl;
-  const wide = s?.croppedUrl && s.rawUrl && !s.moved ? s.rawUrl : undefined;
-  return { main, wide };
-}
-
-export function useWordPressBatch(runProduct: RunProduct, onSaved: () => void) {
+export function useWordPressBatch(runProduct: RunProduct, onSent: (sent: { id: string; url: string }[]) => void) {
   const [jobs, setJobs] = useState<BatchJob[]>([]);
   const [running, setRunning] = useState(false);
   const stopRequested = useRef(false);
@@ -57,50 +38,50 @@ export function useWordPressBatch(runProduct: RunProduct, onSaved: () => void) {
   const update = (index: number, change: Partial<BatchJob>) =>
     setJobs(prev => prev.map((job, i) => i === index ? { ...job, ...change } : job));
 
-  const runJob = async (job: BatchJob, index: number) => {
+  /** Returns a message when the batch must stop (a billing or key problem every product would hit). */
+  const runJob = async (job: BatchJob, index: number): Promise<string | undefined> => {
     update(index, { status: 'running', message: 'Loading the photos from your site…' });
     const files = await Promise.all(job.images.map(photoFile));
     update(index, { message: undefined });
-    const results = await runProduct(files, job.description);
+    const links = job.images.map(image => ({
+      productId: job.product.id, sourceId: image.id, productSlug: job.product.slug, productName: job.product.name,
+      description: job.description,
+    }));
+    const results = await runProduct(files, job.description, links);
     update(index, { status: 'saving', message: 'Saving for review…' });
     let saved = 0;
     let failed = 0;
+    let notMade = 0;
     const problems: string[] = [];
+    const sent: { id: string; url: string }[] = [];
     // One at a time: each save updates the product's list of images awaiting review.
-    for (let i = 0; i < job.images.length; i++) {
-      const item = results[i];
-      const source = job.images[i];
-      if (!item || item.status !== 'completed' || !item.resultUrl) {
-        failed++;
-        if (item?.error) problems.push(item.error);
+    for (const item of results) {
+      if (item.status !== 'completed' || !item.resultUrl) {
+        if (item.status === 'error') failed++;
+        else notMade++;
+        if (item.error) problems.push(item.error);
         continue;
       }
-      const { main, wide } = variants(item);
-      const name = item.seoKeywords || `${job.product.slug}-garden-${i + 1}`;
       try {
-        await saveResult({ productId: job.product.id, sourceId: source.id, variant: 'main', image: await forUpload(main!),
-          name, description: job.description, model: item.model || '' });
-        if (wide) {
-          await saveResult({ productId: job.product.id, sourceId: source.id, variant: 'wide', image: await forUpload(wide),
-            name: `${name}-wider`, description: job.description, model: item.model || '' });
-        }
+        sent.push({ id: item.id, url: await sendToReview(item, job.description) });
         saved++;
       } catch (error) {
         failed++;
         problems.push(error instanceof Error ? error.message : 'A photo could not be saved.');
       }
     }
+    if (sent.length) onSent(sent);
     update(index, {
-      status: saved ? 'done' : 'failed', saved, failed,
-      message: problems.length ? problems[0] : undefined,
+      status: saved ? 'done' : 'failed', saved, failed, notMade,
+      message: problems[0],
     });
-    if (saved) onSaved();
+    return problems.find(isAccountProblem);
   };
 
   /** Runs the products one after another. Each product's photos share one scene, made from its own first photo. */
-  const start = async (queue: Omit<BatchJob, 'status' | 'saved' | 'failed'>[]) => {
+  const start = async (queue: Omit<BatchJob, 'status' | 'saved' | 'failed' | 'notMade'>[]) => {
     if (running || !queue.length) return;
-    const list: BatchJob[] = queue.map(job => ({ ...job, status: 'waiting', saved: 0, failed: 0 }));
+    const list: BatchJob[] = queue.map(job => ({ ...job, status: 'waiting', saved: 0, failed: 0, notMade: 0 }));
     setJobs(list);
     setRunning(true);
     stopRequested.current = false;
@@ -111,10 +92,18 @@ export function useWordPressBatch(runProduct: RunProduct, onSaved: () => void) {
           setJobs(prev => prev.map((job, j) => j >= i && job.status === 'waiting' ? { ...job, status: 'stopped' } : job));
           break;
         }
+        let stopFor: string | undefined;
         try {
-          await runJob(list[i], i);
+          stopFor = await runJob(list[i], i);
         } catch (error) {
-          update(i, { status: 'failed', message: error instanceof Error ? error.message : 'This product could not be done.' });
+          const message = error instanceof Error ? error.message : 'This product could not be done.';
+          update(i, { status: 'failed', message });
+          if (isAccountProblem(message)) stopFor = message;
+        }
+        if (stopFor) {
+          // Every other product would fail the same way: stop, and leave them waiting to run again.
+          setJobs(prev => prev.map((job, j) => j > i && job.status === 'waiting' ? { ...job, status: 'stopped' } : job));
+          break;
         }
       }
     } finally {

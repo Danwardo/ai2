@@ -12,7 +12,7 @@ import {
   generateSeoKeywords 
 } from './services/geminiService';
 import { encodeCatalogueImage, imageFileExtension, generateSeoFilename, resizeImageToMax, urlToBase64 } from './services/imageProcessor';
-import { PhotoStages, RejectedAttempt, ImageItem, ReferenceScene, InsertionSettings, type GroundMode, type FurnitureInsertion } from './types';
+import { PhotoStages, RejectedAttempt, ImageItem, ReferenceScene, InsertionSettings, type GroundMode, type FurnitureInsertion, type WordPressLink } from './types';
 import { composeFurniture, getFurnitureCutout } from './services/furnitureCompositor';
 import { analysePhoto, compositeLocked, alignModel, measureModel, cropTopStrip, makeEditMask, makeRegionMask, compositeFurniture, furnitureTouchesEdge, padPhoto, cropPadded } from './services/lockedComposite';
 import { ALIGN_THRESHOLD } from './services/registration';
@@ -28,6 +28,7 @@ import { APP_VERSION, APP_COMMIT, APP_BUILT } from './services/version';
 import { loadTestPhotos, DEFAULT_SCENE_DESCRIPTION, readSetting, writeSetting } from './services/testPhotos';
 import { isWordPress, wordpress } from './services/wordpress';
 import { useWordPressBatch } from './components/wordpress/useWordPressBatch';
+import { canSend, sendToReview } from './components/wordpress/sendToReview';
 import ProductsScreen from './components/wordpress/ProductsScreen';
 import ReviewScreen from './components/wordpress/ReviewScreen';
 
@@ -797,8 +798,8 @@ const App: React.FC = () => {
   const runSceneActionRef = useRef(runSceneAction);
   runSceneActionRef.current = runSceneAction;
 
-  const runProduct = async (files: File[], description: string) => {
-    const items = await makeItems(files);
+  const runProduct = async (files: File[], description: string, links: WordPressLink[]) => {
+    const items = (await makeItems(files)).map((item, i) => ({ ...item, wp: links[i] }));
     setImages(items);
     setActiveId(items[0]?.id ?? null);
     setActiveScene(null);
@@ -815,7 +816,36 @@ const App: React.FC = () => {
   const [view, setView] = useState<'products' | 'studio' | 'review'>(isWordPress ? 'products' : 'studio');
   const [reviewCount, setReviewCount] = useState(0);
   const [savedTick, setSavedTick] = useState(0);
-  const wpBatch = useWordPressBatch(runProduct, () => setSavedTick(tick => tick + 1));
+  const markSent = (sent: { id: string; url: string }[]) => {
+    const urls = new Map(sent.map(entry => [entry.id, entry.url]));
+    setImages(prev => prev.map(img => urls.has(img.id) && img.wp ? { ...img, wp: { ...img.wp, sentUrl: urls.get(img.id) } } : img));
+    setSavedTick(tick => tick + 1);
+  };
+  const wpBatch = useWordPressBatch(runProduct, markSent);
+
+  // Photos made or remade in the studio by hand (after a batch stopped, or to try again) go to Review here.
+  const [sending, setSending] = useState(false);
+  const [sentNote, setSentNote] = useState('');
+  const sendStudioPhotos = async () => {
+    const ready = imagesRef.current.filter(item => canSend(item) && !isStale(item));
+    if (!ready.length || sending) return;
+    setSending(true);
+    setSentNote('');
+    setActionError('');
+    const sent: { id: string; url: string }[] = [];
+    try {
+      for (const [i, item] of ready.entries()) {
+        setProgress(`Sending ${i + 1} of ${ready.length} to Review…`);
+        sent.push({ id: item.id, url: await sendToReview(item, prompt.trim() || item.wp?.description || '') });
+      }
+      setSentNote(`${sent.length} photo${sent.length === 1 ? '' : 's'} sent to Review.`);
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'The photos could not be sent to Review.');
+    } finally {
+      if (sent.length) markSent(sent);
+      setSending(false);
+    }
+  };
 
   const handleBulkGenerate = () => runSceneAction(
     images.filter(item => item.compositionKey !== currentKey || item.status !== 'completed'),
@@ -1014,6 +1044,7 @@ const App: React.FC = () => {
   const activeStale = !!activeImage && isStale(activeImage);
   const sceneSourceId = insertionMode === 'nano' ? activeScene?.sourceItemId : undefined;
   const doneCount = images.filter(item => item.resultUrl && !isStale(item)).length;
+  const sendCount = images.filter(item => canSend(item) && !isStale(item)).length;
   const primaryLabel = direct && sceneFirst ? 'Create the scene from this photo'
     : direct ? 'Create photo from description'
     : activeImage?.id === sceneSourceId ? 'Recreate scene from this photo'
@@ -1044,7 +1075,8 @@ const App: React.FC = () => {
           <a href={wordpress.adminUrl} className="text-sm text-neutral-400 hover:text-neutral-100">Back to WordPress</a>
         )}
         <div className={`flex items-center gap-2 ${view === 'studio' ? '' : 'hidden'}`}>
-          {busy && progress && <span role="status" className="hidden max-w-xs truncate text-xs text-teak-300 md:inline">{progress}</span>}
+          {(busy || sending) && progress && <span role="status" className="hidden max-w-xs truncate text-xs text-teak-300 md:inline">{progress}</span>}
+          {!busy && !sending && sentNote && <span role="status" className="hidden max-w-xs truncate text-xs text-teak-300 md:inline">{sentNote}</span>}
           <Button onClick={() => fileInputRef.current?.click()}>Add photos</Button>
           <span className="hidden sm:block">
             <Button disabled={exporting || images.length === 0} onClick={() => void downloadTestPack()}
@@ -1052,9 +1084,15 @@ const App: React.FC = () => {
               Download test pack
             </Button>
           </span>
-          <Button variant="primary" disabled={!canDownload || doneCount === 0} onClick={() => downloadImages(images)}>
+          <Button variant={wordpress ? 'secondary' : 'primary'} disabled={!canDownload || doneCount === 0} onClick={() => downloadImages(images)}>
             Export {doneCount > 0 ? doneCount : ''} photo{doneCount === 1 ? '' : 's'}
           </Button>
+          {wordpress && (
+            <Button variant="primary" disabled={sending || busy || sendCount === 0} onClick={() => void sendStudioPhotos()}
+              title="Save the finished photos to their products, awaiting your review">
+              {sending ? 'Sending…' : sendCount ? `Send ${sendCount} to Review` : 'Send to Review'}
+            </Button>
+          )}
         </div>
       </header>
 
@@ -1069,8 +1107,10 @@ const App: React.FC = () => {
           ) : (
             <span className="text-neutral-200">
               Batch finished: <span className="tabular">{wpBatch.jobs.reduce((n, job) => n + job.saved, 0)}</span> photos ready for review
-              {wpBatch.jobs.some(job => job.failed) && <>, <span className="tabular">{wpBatch.jobs.reduce((n, job) => n + job.failed, 0)}</span> did not come out</>}
+              {wpBatch.jobs.some(job => job.failed) && <>, <span className="tabular">{wpBatch.jobs.reduce((n, job) => n + job.failed, 0)}</span> failed</>}
+              {wpBatch.jobs.some(job => job.notMade) && <>, <span className="tabular">{wpBatch.jobs.reduce((n, job) => n + job.notMade, 0)}</span> not made</>}
               {wpBatch.jobs.some(job => job.status === 'stopped') && ', stopped early'}.
+              {sendCount > 0 && <span className="text-neutral-400"> Photos you finish in the Studio go to Review with Send to Review.</span>}
             </span>
           )}
           <details className="text-xs text-neutral-400">
@@ -1079,7 +1119,8 @@ const App: React.FC = () => {
               {wpBatch.jobs.map(job => (
                 <li key={job.product.id}>
                   {job.product.name}: {{ waiting: 'waiting', running: 'running', saving: 'saving', done: `${job.saved} saved`, failed: 'failed', stopped: 'not started' }[job.status]}
-                  {job.failed > 0 && job.status === 'done' && `, ${job.failed} did not come out`}
+                  {job.failed > 0 && job.status === 'done' && `, ${job.failed} failed`}
+                  {job.notMade > 0 && `, ${job.notMade} not made`}
                   {job.message && job.status !== 'running' && job.status !== 'saving' && <span className="text-red-300"> {job.message}</span>}
                 </li>
               ))}

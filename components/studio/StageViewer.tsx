@@ -88,6 +88,26 @@ const StageViewer: React.FC<StageViewerProps> = ({
     return () => { cancelled = true; };
   }, [showChanges, shown?.url, previousView?.url, item?.status]);
 
+  // The image gets the height its area actually has: the notes and buttons below it vary (a batch banner,
+  // the framing choice), and a fixed allowance let them cover the bottom of the photo.
+  const [area, setArea] = useState<HTMLDivElement | null>(null);
+  const [room, setRoom] = useState<number | null>(null);
+  useEffect(() => {
+    if (!area) return;
+    const measure = () => {
+      const style = getComputedStyle(area);
+      setRoom(Math.max(120, area.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(area);
+    return () => observer.disconnect();
+  }, [area]);
+  // Only on wide screens is the area's height set by the window; on narrow ones the page scrolls and the
+  // area grows with the photo, so the old allowance stays.
+  const wide = typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches;
+  const fit: React.CSSProperties = { maxHeight: room && wide ? room : 'calc(100vh - 17rem)' };
+
   if (!item) {
     return (
       <main className="flex min-h-0 flex-col items-center justify-center gap-3 bg-neutral-800 p-8 text-center"
@@ -140,11 +160,11 @@ const StageViewer: React.FC<StageViewerProps> = ({
         </nav>
       )}
 
-      <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4">
+      <div ref={setArea} className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4">
         <div className="relative max-h-full" style={current.transparent && !comparing ? checkerboard : undefined}>
           {comparing ? (
             <div className="relative">
-              <img src={original.url} alt={`Original of ${item.file.name}`} className="block max-h-[calc(100vh-17rem)] w-auto max-w-full object-contain" />
+              <img src={original.url} alt={`Original of ${item.file.name}`} className="block w-auto max-w-full object-contain" style={fit} />
               <img src={current.url} alt={`${current.label} of ${item.file.name}`}
                 className="absolute inset-0 h-full w-full object-contain"
                 style={{ clipPath: `inset(0 0 0 ${split}%)`, ...(current.transparent ? checkerboard : {}) }} />
@@ -154,11 +174,11 @@ const StageViewer: React.FC<StageViewerProps> = ({
             </div>
           ) : changing ? (
             changesUrl
-              ? <img src={changesUrl} alt={`What changed from ${previousView?.label} to ${current.label}`} className="block max-h-[calc(100vh-17rem)] w-auto max-w-full object-contain" />
+              ? <img src={changesUrl} alt={`What changed from ${previousView?.label} to ${current.label}`} className="block w-auto max-w-full object-contain" style={fit} />
               : <p className="text-sm text-neutral-400">Working out what changed…</p>
           ) : (
             <img src={processing ? item.previewUrl : current.url} alt={`${current.label} of ${item.file.name}`}
-              className={`block max-h-[calc(100vh-17rem)] w-auto max-w-full object-contain ${processing ? 'opacity-40' : ''}`} />
+              className={`block w-auto max-w-full object-contain ${processing ? 'opacity-40' : ''}`} style={fit} />
           )}
         </div>
         {processing && (

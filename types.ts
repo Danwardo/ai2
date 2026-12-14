@@ -94,6 +94,20 @@ export interface ImageItem {
   rejected?: RejectedAttempt[];
   compositionKey?: string;
   backgroundUrl?: string;
+  /** In WordPress: the product photo this came from, so the result can be sent back for review. */
+  wp?: WordPressLink;
+}
+
+export interface WordPressLink {
+  productId: number;
+  /** The product image this photo is, and its result would replace. */
+  sourceId: number;
+  productSlug: string;
+  productName: string;
+  /** The scene description the batch gave the product. */
+  description?: string;
+  /** The result URL last sent for review (so it is not sent twice). */
+  sentUrl?: string;
 }
 
 export type PlacementAnchor = 'center' | 'left' | 'right' | 'custom';
