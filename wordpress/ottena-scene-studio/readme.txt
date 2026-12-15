@@ -31,6 +31,16 @@ ones you approve on your products. The old images are kept in the media library 
 * The only images ever deleted are new ones that were never approved.
 * New photos awaiting review are hidden from the media library until approved.
 
+== Server load ==
+
+* Google's answers stream through untouched: PHP never decodes the large images, so it uses almost no
+  CPU or memory for them.
+* Settings, Scene Studio, "Requests to Google at once" (default 2) caps how many run at once across the
+  whole site, whatever the number of tabs or batches. The rest wait their turn in the browser.
+* If the tab is closed, the server drops the request to Google within about 10 seconds.
+* New photos get only the two sizes Review shows; the shop's other sizes are made when you approve one,
+  so discarded photos never cost thumbnails.
+
 == Key and privacy ==
 
 The key stays on your server. The studio's requests to Google go through WordPress, which adds the key.

@@ -63,6 +63,7 @@ function oss_render_studio() {
 		'siteName'    => get_bloginfo('name'),
 		'hasKey'      => oss_gemini_key() !== '',
 		'version'     => OSS_VERSION,
+		'maxRequests' => oss_max_requests(),
 	);
 	nocache_headers();
 	header('Content-Type: text/html; charset=utf-8');
@@ -102,8 +103,9 @@ function oss_server_checks() {
 	$where = 'On Krystal: cPanel, Software, Select PHP Version, Options.';
 	$rows[] = array('WooCommerce', class_exists('WooCommerce') ? 'Active' : 'Not active', class_exists('WooCommerce'), 'Activate WooCommerce.');
 	$rows[] = array('PHP version', PHP_VERSION, version_compare(PHP_VERSION, '7.4', '>='), 'Use PHP 7.4 or later. ' . $where);
+	$rows[] = array('cURL', function_exists('curl_init') ? 'Available' : 'Missing', function_exists('curl_init'), 'Ask Krystal to enable the PHP curl extension: it lets Google\'s answers stream through without being held in memory.');
 	$memory = oss_ini_bytes('memory_limit');
-	$rows[] = array('memory_limit', ini_get('memory_limit'), $memory >= 512 * MB_IN_BYTES, 'Set to 512M: a 4K image passes through memory a few times. ' . $where);
+	$rows[] = array('memory_limit', ini_get('memory_limit'), $memory >= 256 * MB_IN_BYTES, 'Set to 256M: saving a 4K image and making its sizes needs it. ' . $where);
 	$post = oss_ini_bytes('post_max_size');
 	$rows[] = array('post_max_size', ini_get('post_max_size'), $post >= 64 * MB_IN_BYTES, 'Set to 64M or more: each request carries full-size photos. ' . $where);
 	$time = (int) ini_get('max_execution_time');
@@ -160,6 +162,10 @@ function oss_render_settings() {
 			}
 		} elseif ($action === 'check' && oss_gemini_key() !== '') {
 			$check = oss_check_key(oss_gemini_key());
+		} elseif ($action === 'requests') {
+			$requests = isset($_POST['oss_requests']) ? (int) $_POST['oss_requests'] : 2;
+			update_option('oss_max_requests', max(1, min(3, $requests)), false);
+			$notice = 'Saved.';
 		}
 	}
 	$key = oss_gemini_key();
@@ -225,6 +231,22 @@ function oss_render_settings() {
 				</tbody>
 			</table>
 		<?php endif; ?>
+
+		<h2>Requests to Google at once</h2>
+		<p>Each request keeps one PHP process open on your server while Google makes the image, about a minute at 4K.
+			This is the most that run at once across the whole site, whatever the number of tabs or batches; the rest wait their turn.
+			Lower it if your hosting reports hitting its process limits.</p>
+		<form method="post">
+			<?php wp_nonce_field('oss_settings'); ?>
+			<input type="hidden" name="oss_action" value="requests">
+			<label for="oss_requests" class="screen-reader-text">Requests to Google at once</label>
+			<select id="oss_requests" name="oss_requests">
+				<?php foreach (array(1 => '1 (lightest on the server, slowest)', 2 => '2 (recommended)', 3 => '3 (fastest)') as $value => $label) : ?>
+					<option value="<?php echo esc_attr($value); ?>" <?php selected(oss_max_requests(), $value); ?>><?php echo esc_html($label); ?></option>
+				<?php endforeach; ?>
+			</select>
+			<?php submit_button('Save', 'secondary', 'submit', false); ?>
+		</form>
 
 		<h2>Server check</h2>
 		<p>What the studio needs from your hosting. Anything marked "Change" can stop large photos going through.</p>

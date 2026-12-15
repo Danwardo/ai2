@@ -2,11 +2,11 @@ import type { ImageItem } from '../../types';
 import { saveResult } from '../../services/wordpress';
 
 /**
- * A JPEG for the media library. JPEGs (the cropped results) go as they are; PNGs from the model are
- * converted once, at high quality and full size.
+ * A JPEG for the media library, as bytes. JPEGs (the cropped results) go as they are; PNGs from the model
+ * are converted once, at high quality and full size.
  */
-async function forUpload(url: string) {
-  if (url.startsWith('data:image/jpeg')) return url;
+async function forUpload(url: string): Promise<Blob> {
+  if (url.startsWith('data:image/jpeg')) return (await fetch(url)).blob();
   const image = new Image();
   image.src = url;
   await image.decode();
@@ -14,7 +14,8 @@ async function forUpload(url: string) {
   canvas.width = image.naturalWidth;
   canvas.height = image.naturalHeight;
   canvas.getContext('2d')!.drawImage(image, 0, 0);
-  return canvas.toDataURL('image/jpeg', 0.95);
+  return new Promise<Blob>((resolve, reject) =>
+    canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('The photo could not be prepared for saving.')), 'image/jpeg', 0.95));
 }
 
 /** The result as photographed, and the model's whole wider frame when the photo was sent in one ("no crop"). */
@@ -39,8 +40,8 @@ export async function sendToReview(item: ImageItem, description: string) {
   const { main, wide } = variants(item);
   const name = item.seoKeywords || `${link.productSlug}-garden-${link.sourceId}`;
   const common = { productId: link.productId, sourceId: link.sourceId, description, model: item.model || '' };
-  await saveResult({ ...common, variant: 'main', image: await forUpload(main!), name });
-  if (wide) await saveResult({ ...common, variant: 'wide', image: await forUpload(wide), name: `${name}-wider` });
+  await saveResult({ ...common, variant: 'main', name }, await forUpload(main!));
+  if (wide) await saveResult({ ...common, variant: 'wide', name: `${name}-wider` }, await forUpload(wide));
   return item.resultUrl;
 }
 

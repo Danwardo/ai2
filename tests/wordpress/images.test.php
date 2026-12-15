@@ -23,6 +23,8 @@ function get_post($id) { return !empty($GLOBALS['posts'][$id]) ? (object) array(
 function wp_delete_attachment($id, $force = false) { $GLOBALS['deleted'][] = (int) $id; unset($GLOBALS['posts'][$id]); return true; }
 function wp_generate_uuid4() { return uniqid('h', true); }
 function get_current_user_id() { return 1; }
+$GLOBALS['sized'] = array();   // attachments given their remaining sizes
+function wp_update_image_subsizes($id) { $GLOBALS['sized'][] = (int) $id; return array(); }
 function wc_get_product($id) { return isset($GLOBALS['products'][$id]) ? $GLOBALS['products'][$id] : null; }
 
 class FakeProduct {
@@ -90,6 +92,7 @@ check('old images never deleted', !array_intersect(array(10, 11, 12), $GLOBALS['
 check('old images still exist', get_post(10) && get_post(12));
 check('image 11 still pending', array_keys(oss_get_pending(1)) === array(11));
 check('history recorded', count(oss_get_history(1)) === 1);
+check('remaining sizes made for the approved images only', $GLOBALS['sized'] === array(31, 32));
 
 // oss_delete_generated refuses anything that is not an unapproved generated image.
 check('refuses to delete an original', !oss_delete_generated(10));
@@ -115,6 +118,13 @@ check('originals untouched at the end', $product->image === 10 && get_post(11));
 update_post_meta(34, OSS_GENERATED, 'pending');
 oss_add_pending(1, 77, 'main', 34, 'x', 'y');
 check('no replacement for an image no longer on the product', oss_replace($product, array(array('sourceId' => 77, 'variant' => 'main'))) === 0);
+
+// The image type is read from the bytes, not trusted from the request.
+check('jpeg recognised', oss_image_type("\xFF\xD8\xFF\xE0rest") === 'jpeg');
+check('png recognised', oss_image_type("\x89PNG\r\n\x1A\nrest") === 'png');
+check('webp recognised', oss_image_type('RIFF1234WEBPrest') === 'webp');
+check('anything else refused', oss_image_type('<?php echo 1;') === null);
+check('only the Review sizes while pending', array_keys(oss_only_review_sizes(array('thumbnail' => 1, 'medium' => 2, 'large' => 3, 'woocommerce_single' => 4))) === array('medium', 'large'));
 
 echo $failures ? "\n$failures failed\n" : "\nall passed\n";
 exit($failures ? 1 : 0);

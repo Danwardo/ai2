@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       Ottena Scene Studio
  * Description:       Recreates product photos in new garden scenes with Nano Banana Pro, in batches, and puts the approved ones on your products. The old images are kept in the media library and can be put back.
- * Version:           3.1.1
+ * Version:           3.2.0
  * Requires at least: 6.2
  * Requires PHP:      7.4
  * Author:            Ottena
@@ -14,12 +14,13 @@ if (!defined('ABSPATH')) {
 	exit;
 }
 
-define('OSS_VERSION', '3.1.1');
+define('OSS_VERSION', '3.2.0');
 define('OSS_FILE', __FILE__);
 define('OSS_DIR', plugin_dir_path(__FILE__));
 define('OSS_URL', plugin_dir_url(__FILE__));
 
 require_once OSS_DIR . 'includes/images.php';
+require_once OSS_DIR . 'includes/proxy.php';
 require_once OSS_DIR . 'includes/rest.php';
 require_once OSS_DIR . 'includes/admin.php';
 

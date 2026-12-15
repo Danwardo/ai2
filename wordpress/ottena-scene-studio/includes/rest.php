@@ -32,7 +32,7 @@ function oss_register_routes() {
 	}
 }
 
-/** Generating a 4K image can take a minute or two; give PHP the time and memory it needs. */
+/** Saving a 4K image and making its preview sizes needs more time and memory than a normal request. */
 function oss_long_request() {
 	if (function_exists('set_time_limit')) {
 		@set_time_limit(300);
@@ -41,8 +41,9 @@ function oss_long_request() {
 }
 
 /**
- * One Gemini generateContent call with the key added here. The body comes from the app in the Gemini REST
- * format; only the final image (and any text) is sent back, as the app's server does.
+ * One Gemini generateContent call with the key added here. The body (Gemini REST format, sent as plain
+ * text so WordPress does not parse it) goes to Google untouched and the answer streams straight back:
+ * see includes/proxy.php.
  */
 function oss_rest_gemini(WP_REST_Request $request) {
 	$key = oss_gemini_key();
@@ -50,53 +51,37 @@ function oss_rest_gemini(WP_REST_Request $request) {
 		return new WP_Error('oss_no_key', 'Add your Gemini API key in WordPress first: Settings, Scene Studio.', array('status' => 400));
 	}
 	$model = (string) $request->get_param('model');
-	$body = $request->get_param('body');
-	if (!preg_match('/^gemini-[a-z0-9.\-]+$/', $model) || !is_array($body) || empty($body['contents'])) {
+	$body = $request->get_body();
+	if (!preg_match('/^gemini-[a-z0-9.\-]+$/', $model) || $body === '' || $body[0] !== '{') {
 		return new WP_Error('oss_request', 'That request is not one the studio sends.', array('status' => 400));
 	}
-	oss_long_request();
-	$response = wp_remote_post(
-		'https://generativelanguage.googleapis.com/v1beta/models/' . $model . ':generateContent',
-		array(
-			'timeout' => 290,
-			'headers' => array('Content-Type' => 'application/json', 'x-goog-api-key' => $key),
-			'body'    => wp_json_encode($body),
-		)
-	);
+	$slot = oss_take_slot(oss_slot_dir(), oss_max_requests());
+	if (!$slot) {
+		return new WP_Error('oss_busy', 'Waiting for a free slot.', array('status' => 503));
+	}
+	$GLOBALS['oss_slot'] = $slot; // Held until this request ends.
+	$url = 'https://generativelanguage.googleapis.com/v1beta/models/' . $model . ':generateContent';
+	if (function_exists('curl_init')) {
+		oss_stream_gemini($url, $key, $body);
+		exit;
+	}
+	// Without curl: one buffered copy, still never decoded.
+	if (function_exists('set_time_limit')) {
+		@set_time_limit(320);
+	}
+	$response = wp_remote_post($url, array(
+		'timeout' => 290,
+		'headers' => array('Content-Type' => 'application/json', 'x-goog-api-key' => $key),
+		'body'    => $body,
+	));
 	unset($body);
+	header('Content-Type: application/json; charset=utf-8');
 	if (is_wp_error($response)) {
-		return new WP_Error('oss_network', 'Google could not be reached from your server: ' . $response->get_error_message(), array('status' => 502));
+		echo wp_json_encode(array('error' => array('code' => 502, 'message' => 'Google could not be reached from your server: ' . $response->get_error_message())));
+	} else {
+		echo wp_remote_retrieve_body($response);
 	}
-	$code = (int) wp_remote_retrieve_response_code($response);
-	$json = json_decode(wp_remote_retrieve_body($response), true);
-	unset($response);
-	if ($code >= 400 || !is_array($json)) {
-		$message = isset($json['error']['message']) ? (string) $json['error']['message'] : 'Google answered with HTTP ' . $code . '.';
-		return new WP_Error('oss_gemini', $message, array('status' => $code >= 400 ? $code : 502));
-	}
-	// Nano Banana Pro can return interim "thinking" images first: the final image is the last one not
-	// marked as a thought.
-	$parts = isset($json['candidates'][0]['content']['parts']) ? $json['candidates'][0]['content']['parts'] : array();
-	$image = null;
-	$any = null;
-	$text = '';
-	foreach ($parts as $part) {
-		if (!empty($part['inlineData']['data'])) {
-			$any = $part['inlineData'];
-			if (empty($part['thought'])) {
-				$image = $part['inlineData'];
-			}
-		} elseif (isset($part['text']) && empty($part['thought'])) {
-			$text .= $part['text'];
-		}
-	}
-	$image = $image ? $image : $any;
-	return array(
-		'image'        => $image ? array('mimeType' => isset($image['mimeType']) ? $image['mimeType'] : 'image/png', 'data' => $image['data']) : null,
-		'text'         => $text,
-		'finishReason' => isset($json['candidates'][0]['finishReason']) ? $json['candidates'][0]['finishReason'] : null,
-		'blockReason'  => isset($json['promptFeedback']['blockReason']) ? $json['promptFeedback']['blockReason'] : null,
-	);
+	exit;
 }
 
 function oss_rest_categories() {
@@ -200,6 +185,10 @@ function oss_route_product(WP_REST_Request $request) {
 	return $product;
 }
 
+/**
+ * Saves one generated image for review. The image arrives as the raw request body (JPEG, PNG or WebP
+ * bytes), the details as query parameters: no base64 and no JSON to decode.
+ */
 function oss_rest_save_result(WP_REST_Request $request) {
 	$request->set_param('id', (int) $request->get_param('productId'));
 	$product = oss_route_product($request);
@@ -214,7 +203,7 @@ function oss_rest_save_result(WP_REST_Request $request) {
 	oss_long_request();
 	$description = (string) $request->get_param('description');
 	$model = (string) $request->get_param('model');
-	$attachment_id = oss_save_generated($product, $source_id, $request->get_param('image'), (string) $request->get_param('name'), $description, $model);
+	$attachment_id = oss_save_generated($product, $source_id, $request->get_body(), (string) $request->get_param('name'), $description, $model);
 	if (is_wp_error($attachment_id)) {
 		return $attachment_id;
 	}

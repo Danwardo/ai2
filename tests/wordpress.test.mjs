@@ -54,3 +54,19 @@ test('parseVariations: JSON, or one per line', () => {
     ['Old brick walled garden in June.']);
   assert.throws(() => parseVariations('[]', 2), /No variations/);
 });
+
+test('readGeminiAnswer: Google\'s answer as streamed through the plugin', async () => {
+  const { readGeminiAnswer } = await import('../services/wordpress.ts');
+  const answer = '          ' + JSON.stringify({ candidates: [{ content: { parts: [
+    { inlineData: { mimeType: 'image/png', data: 'THOUGHT' }, thought: true },
+    { text: 'Here it is.' },
+    { inlineData: { mimeType: 'image/jpeg', data: 'FINAL' } },
+  ] }, finishReason: 'STOP' }] });
+  const reply = readGeminiAnswer(answer);
+  assert.deepEqual(reply.image, { data: 'FINAL', mimeType: 'image/jpeg' });
+  assert.equal(reply.text, 'Here it is.');
+  assert.throws(() => readGeminiAnswer('  {"error":{"code":429,"message":"Your prepayment credits are depleted."}}'),
+    err => err.status === 429 && /credits/.test(err.message));
+  assert.throws(() => readGeminiAnswer('  {"error":{"code":404,"message":"models/x is not found"}}'), err => err.status === 404);
+  assert.throws(() => readGeminiAnswer('  {"candidates":[{"content":{"parts":[{"inlineData":{"data":"AAA'), /cut off/);
+});

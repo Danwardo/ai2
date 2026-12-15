@@ -14,6 +14,8 @@ export interface WordPressConfig {
   siteName: string;
   hasKey: boolean;
   version: string;
+  /** How many requests to Google run at once (Settings, Scene Studio). */
+  maxRequests?: number;
 }
 
 declare global {
@@ -58,16 +60,16 @@ export async function wpFetch<T>(path: string, options: { body?: unknown; query?
     throw new WordPressError('Your site could not be reached. Check your connection and try again.', 0);
   }
   const payload = await response.json().catch(() => null) as { message?: string; data?: { status?: number } } | null;
-  if (!response.ok) {
-    const status = payload?.data?.status ?? response.status;
-    const message = payload?.message
-      || (response.status === 413 ? 'The image was too large for your server to accept. Raise post_max_size (see Settings, Scene Studio).'
-      : response.status === 403 && !payload ? 'Your server\'s firewall blocked the request, probably for its size. Ask your host to allow large requests to /wp-json/ottena-scene/ for your site.'
-      : response.status === 504 || response.status === 503 ? 'Your server timed out waiting for Google. Raise max_execution_time (see Settings, Scene Studio) and try again.'
-      : `Your site answered with an error (HTTP ${response.status}).`);
-    throw new WordPressError(message, status);
-  }
+  if (!response.ok) throw new WordPressError(failureMessage(response.status, payload), payload?.data?.status ?? response.status);
   return payload as T;
+}
+
+function failureMessage(status: number, payload: { message?: string } | null) {
+  return payload?.message
+    || (status === 413 ? 'The image was too large for your server to accept. Raise post_max_size (see Settings, Scene Studio).'
+    : status === 403 && !payload ? 'Your server\'s firewall blocked the request, probably for its size. Ask your host to allow large requests to /wp-json/ottena-scene/ for your site.'
+    : status === 504 || status === 503 ? 'Your server timed out or is busy. Try again in a minute; if it keeps happening, lower "Requests to Google at once" in Settings, Scene Studio.'
+    : `Your site answered with an error (HTTP ${status}).`);
 }
 
 export interface GeminiReply {
@@ -77,9 +79,80 @@ export interface GeminiReply {
   blockReason?: string | null;
 }
 
-/** One Gemini generateContent call through the plugin. The body is in the Gemini REST format. */
-export function gemini(model: string, body: unknown) {
-  return wpFetch<GeminiReply>('gemini', { body: { model, body } });
+/**
+ * Requests to Google wait their turn here, so this page never asks for more at once than the plugin
+ * allows (the plugin also enforces it across tabs and batches, answering "busy").
+ */
+const queue: (() => void)[] = [];
+let active = 0;
+async function inTurn<T>(run: () => Promise<T>): Promise<T> {
+  const limit = Math.max(1, wordpress?.maxRequests ?? 2);
+  if (active >= limit) await new Promise<void>(resolve => queue.push(resolve));
+  active++;
+  try {
+    return await run();
+  } finally {
+    active--;
+    queue.shift()?.();
+  }
+}
+
+const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+/** Google's answer, as the plugin streams it through untouched: the final image (not a "thought") and text. */
+export function readGeminiAnswer(raw: string): GeminiReply {
+  let answer: {
+    error?: { code?: number; message?: string };
+    candidates?: { content?: { parts?: { text?: string; thought?: boolean; inlineData?: { data?: string; mimeType?: string } }[] }; finishReason?: string }[];
+    promptFeedback?: { blockReason?: string };
+  };
+  try {
+    answer = JSON.parse(raw);
+  } catch {
+    throw new WordPressError('The answer from Google was cut off on the way through your server. Try again.', 502);
+  }
+  if (answer.error) throw new WordPressError(answer.error.message || 'Google returned an error.', answer.error.code ?? 500);
+  const parts = answer.candidates?.[0]?.content?.parts ?? [];
+  const images = parts.filter(part => part.inlineData?.data);
+  const image = images.filter(part => !part.thought).pop() ?? images.pop();
+  return {
+    image: image?.inlineData?.data ? { data: image.inlineData.data, mimeType: image.inlineData.mimeType || 'image/png' } : null,
+    text: parts.filter(part => typeof part.text === 'string' && !part.thought).map(part => part.text).join(''),
+    finishReason: answer.candidates?.[0]?.finishReason ?? null,
+    blockReason: answer.promptFeedback?.blockReason ?? null,
+  };
+}
+
+/**
+ * One Gemini generateContent call through the plugin. The body is in the Gemini REST format; it is sent as
+ * plain text so WordPress passes it on without parsing it. When every slot on the server is taken (another
+ * tab or batch), this waits and tries again.
+ */
+export function gemini(model: string, body: unknown): Promise<GeminiReply> {
+  const text = JSON.stringify(body);
+  return inTurn(async () => {
+    const started = Date.now();
+    for (let attempt = 0; ; attempt++) {
+      let response: Response;
+      try {
+        response = await fetch(endpoint('gemini', { model }), {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'X-WP-Nonce': wordpress!.nonce, 'Content-Type': 'text/plain;charset=UTF-8' },
+          body: text,
+        });
+      } catch {
+        throw new WordPressError('Your site could not be reached. Check your connection and try again.', 0);
+      }
+      if (response.ok) return readGeminiAnswer(await response.text());
+      const payload = await response.json().catch(() => null) as { code?: string; message?: string; data?: { status?: number } } | null;
+      if (payload?.code === 'oss_busy' && Date.now() - started < 30 * 60 * 1000) {
+        await wait(8000 + Math.random() * 7000);
+        continue;
+      }
+      throw new WordPressError(failureMessage(response.status, payload), payload?.data?.status ?? response.status);
+    }
+  });
 }
 
 // ---- WooCommerce ---------------------------------------------------------------------------------
@@ -140,11 +213,28 @@ export const listCategories = () => wpFetch<{ categories: WpCategory[] }>('categ
 
 export const listPending = () => wpFetch<{ products: WpProduct[] }>('pending');
 
-/** Saves one generated image to the media library, hidden and unattached to the product until approved. */
-export const saveResult = (body: {
-  productId: number; sourceId: number; variant: 'main' | 'wide'; image: string; name: string;
-  description: string; model: string;
-}) => wpFetch<{ id: number }>('results', { body });
+/**
+ * Saves one generated image to the media library, hidden until approved. The image goes as raw bytes
+ * (no base64, nothing for the server to decode), the details in the address.
+ */
+export async function saveResult(details: {
+  productId: number; sourceId: number; variant: 'main' | 'wide'; name: string; description: string; model: string;
+}, image: Blob) {
+  let response: Response;
+  try {
+    response = await fetch(endpoint('results', details), {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'X-WP-Nonce': wordpress!.nonce, 'Content-Type': image.type || 'image/jpeg' },
+      body: image,
+    });
+  } catch {
+    throw new WordPressError('Your site could not be reached. Check your connection and try again.', 0);
+  }
+  const payload = await response.json().catch(() => null) as { id?: number; message?: string; data?: { status?: number } } | null;
+  if (!response.ok) throw new WordPressError(failureMessage(response.status, payload), payload?.data?.status ?? response.status);
+  return payload as { id: number };
+}
 
 /** Puts the approved images on the product in place of the old ones. The old ones stay in the media library. */
 export const replaceImages = (productId: number, items: { sourceId: number; variant: 'main' | 'wide' }[]) =>

@@ -189,16 +189,37 @@ function oss_product_data($product) {
 	);
 }
 
-/** Saves one generated image to the media library, flagged as pending (hidden from the library). */
-function oss_save_generated($product, $source_id, $data_url, $name, $description, $model) {
-	if (!is_string($data_url) || !preg_match('#^data:image/(jpeg|png|webp);base64,#i', $data_url, $match)) {
+/** The image type from its first bytes: jpeg, png or webp, or null. */
+function oss_image_type($bytes) {
+	if (strncmp($bytes, "\xFF\xD8\xFF", 3) === 0) {
+		return 'jpeg';
+	}
+	if (strncmp($bytes, "\x89PNG\r\n\x1A\n", 8) === 0) {
+		return 'png';
+	}
+	if (strncmp($bytes, 'RIFF', 4) === 0 && substr($bytes, 8, 4) === 'WEBP') {
+		return 'webp';
+	}
+	return null;
+}
+
+/** Image sizes made while an image awaits review: only the two the Review screen shows. */
+const OSS_REVIEW_SIZES = array('medium', 'large');
+
+function oss_only_review_sizes($sizes) {
+	return array_intersect_key($sizes, array_flip(OSS_REVIEW_SIZES));
+}
+
+/**
+ * Saves one generated image (raw bytes) to the media library, flagged as pending (hidden from the
+ * library). Only the Review sizes are made now; the rest are made if it is approved (oss_replace), so
+ * images that are discarded never cost the server their thumbnails.
+ */
+function oss_save_generated($product, $source_id, $bytes, $name, $description, $model) {
+	$type = is_string($bytes) && strlen($bytes) > 1000 ? oss_image_type($bytes) : null;
+	if (!$type) {
 		return new WP_Error('oss_image', 'The image must be a JPEG, PNG or WebP.', array('status' => 400));
 	}
-	$bytes = base64_decode(substr($data_url, strpos($data_url, ',') + 1), true);
-	if ($bytes === false || strlen($bytes) < 1000) {
-		return new WP_Error('oss_image', 'The image could not be read.', array('status' => 400));
-	}
-	$type = strtolower($match[1]);
 	$extension = $type === 'jpeg' ? 'jpg' : $type;
 	$base = sanitize_title($name);
 	if ($base === '') {
@@ -221,7 +242,9 @@ function oss_save_generated($product, $source_id, $data_url, $name, $description
 		return $attachment_id;
 	}
 	require_once ABSPATH . 'wp-admin/includes/image.php';
+	add_filter('intermediate_image_sizes_advanced', 'oss_only_review_sizes', 99);
 	wp_update_attachment_metadata($attachment_id, wp_generate_attachment_metadata($attachment_id, $upload['file']));
+	remove_filter('intermediate_image_sizes_advanced', 'oss_only_review_sizes', 99);
 	update_post_meta($attachment_id, OSS_GENERATED, 'pending');
 	update_post_meta($attachment_id, '_oss_source', (int) $source_id);
 	update_post_meta($attachment_id, '_oss_description', sanitize_textarea_field($description));
@@ -229,6 +252,16 @@ function oss_save_generated($product, $source_id, $data_url, $name, $description
 	$alt = (string) get_post_meta($source_id, '_wp_attachment_image_alt', true);
 	update_post_meta($attachment_id, '_wp_attachment_image_alt', $alt !== '' ? $alt : $product->get_name());
 	return (int) $attachment_id;
+}
+
+/** Makes the image sizes an approved image still lacks (the shop's thumbnails), one image at a time. */
+function oss_complete_sizes($attachment_id) {
+	if (!function_exists('wp_update_image_subsizes')) {
+		require_once ABSPATH . 'wp-admin/includes/image.php';
+	}
+	if (function_exists('wp_update_image_subsizes')) {
+		wp_update_image_subsizes($attachment_id);
+	}
 }
 
 /** Deletes a generated image that was never approved. Anything else is left alone. */
@@ -291,6 +324,7 @@ function oss_replace($product, array $items) {
 			continue;
 		}
 		update_post_meta($chosen, OSS_GENERATED, 'approved');
+		oss_complete_sizes($chosen);
 		foreach (array('main', 'wide') as $other) {
 			if (!empty($entry[$other]) && (int) $entry[$other] !== $chosen) {
 				oss_delete_generated($entry[$other]);
