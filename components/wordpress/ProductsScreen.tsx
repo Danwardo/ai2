@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Button, Field, Toggle, inputClass } from '../studio/ui';
 import {
-  listCategories, listProducts, restoreImages, type WpCategory, type WpProduct,
+  listCategories, listProducts, restoreImages, wordpress, type WpCategory, type WpProduct,
 } from '../../services/wordpress';
 import { writeVariations } from '../../services/sceneVariations';
 import { readSetting, writeSetting } from '../../services/testPhotos';
@@ -18,11 +18,13 @@ interface ProductsScreenProps {
   /** The studio is busy with something else. */
   studioBusy: boolean;
   onStarted: () => void;
+  /** Opens the product in Review, to change its images without new photos. */
+  onEdit: (productId: number) => void;
 }
 
 const dateFormat = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' });
 
-const ProductsScreen: React.FC<ProductsScreenProps> = ({ batch, hasKey, settingsUrl, studioDescription, studioBusy, onStarted }) => {
+const ProductsScreen: React.FC<ProductsScreenProps> = ({ batch, hasKey, settingsUrl, studioDescription, studioBusy, onStarted, onEdit }) => {
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState(0);
@@ -37,6 +39,9 @@ const ProductsScreen: React.FC<ProductsScreenProps> = ({ batch, hasKey, settings
   const [selected, setSelected] = useState<Record<number, Selection>>({});
   const [brief, setBrief] = useState(() => readSetting('wp-brief') ?? studioDescription);
   const [vary, setVary] = useState(() => readSetting('wp-vary') !== 'off');
+  /** What ticking a product picks: all its photos, or only its main image. */
+  const [tickMode, setTickMode] = useState<'all' | 'main'>(() => readSetting('wp-tick') === 'main' ? 'main' : 'all');
+  useEffect(() => writeSetting('wp-tick', tickMode), [tickMode]);
   const [scenes, setScenes] = useState<Record<number, string>>({});
   const [writing, setWriting] = useState(false);
   const [restoring, setRestoring] = useState<number | null>(null);
@@ -77,7 +82,7 @@ const ProductsScreen: React.FC<ProductsScreenProps> = ({ batch, hasKey, settings
   const toggleProduct = (product: WpProduct) => setSelected(prev => {
     const next = { ...prev };
     if (next[product.id]) delete next[product.id];
-    else next[product.id] = { product, imageIds: product.images.map(image => image.id) };
+    else next[product.id] = { product, imageIds: (tickMode === 'main' ? product.images.slice(0, 1) : product.images).map(image => image.id) };
     return next;
   });
 
@@ -104,7 +109,7 @@ const ProductsScreen: React.FC<ProductsScreenProps> = ({ batch, hasKey, settings
       const result = await restoreImages(product.id);
       replaceProduct(result.product);
       setNotice(result.restored
-        ? `${product.name}: ${result.restored} previous image${result.restored === 1 ? '' : 's'} put back.`
+        ? `${product.name}: the previous images are back on the product.`
         : `${product.name}: nothing to put back.`);
     } catch (err) {
       setNotice(err instanceof Error ? err.message : 'The previous images could not be put back.');
@@ -140,6 +145,7 @@ const ProductsScreen: React.FC<ProductsScreenProps> = ({ batch, hasKey, settings
   };
 
   const canRun = hasKey && !batch.running && !studioBusy && chosen.length > 0 && !!brief.trim();
+  const atOnce = Math.min(3, wordpress?.maxRequests ?? 2);
 
   return (
     <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[minmax(0,1fr)_24rem] lg:overflow-hidden">
@@ -194,16 +200,20 @@ const ProductsScreen: React.FC<ProductsScreenProps> = ({ batch, hasKey, settings
                     )}
                     {replaced && (
                       <span className="flex items-baseline gap-2 text-xs text-neutral-400">
-                        Replaced {dateFormat.format(new Date(replaced.time * 1000))}
+                        Images changed {dateFormat.format(new Date(replaced.time * 1000))}
                         <button type="button" disabled={restoring === product.id} onClick={() => void restore(product)}
                           className="text-teak-300 underline decoration-teak-700 underline-offset-2 hover:text-teak-200 disabled:opacity-50">
                           {restoring === product.id ? 'Putting back…' : 'Restore previous images'}
                         </button>
                       </span>
                     )}
-                    <a href={product.editUrl} target="_blank" rel="noreferrer" className="ml-auto text-xs text-neutral-400 hover:text-neutral-200">
-                      Edit in WordPress
-                    </a>
+                    <span className="ml-auto flex gap-3 text-xs">
+                      <button type="button" onClick={() => onEdit(product.id)} className="text-neutral-300 hover:text-neutral-100"
+                        title="Choose which images stay on the product, and take any off">Edit images</button>
+                      <a href={product.editUrl} target="_blank" rel="noreferrer" className="text-neutral-400 hover:text-neutral-200">
+                        Edit in WordPress
+                      </a>
+                    </span>
                   </div>
                   {product.images.length ? (
                     <ul className="mt-3 flex flex-wrap gap-2" aria-label={`Photos of ${product.name}`}>
@@ -250,12 +260,23 @@ const ProductsScreen: React.FC<ProductsScreenProps> = ({ batch, hasKey, settings
             <p className="mt-1 text-sm text-neutral-400">
               {chosen.length
                 ? <><span className="tabular">{chosen.length}</span> product{chosen.length === 1 ? '' : 's'}, <span className="tabular">{photoCount}</span> photo{photoCount === 1 ? '' : 's'}. </>
-                : 'Tick products on the left. All their photos are included; click a photo to leave it out. '}
+                : 'Click photos to choose them one by one, or tick a product to choose its photos in one go. '}
               {chosen.length > 0 && (
                 <button type="button" onClick={() => { setSelected({}); setScenes({}); }} className="text-teak-300 underline underline-offset-2">Clear</button>
               )}
             </p>
           </div>
+
+          <fieldset className="space-y-1.5">
+            <legend className="text-[13px] font-medium text-neutral-200">Ticking a product chooses</legend>
+            {([['all', 'All its photos'], ['main', 'Only its main image']] as const).map(([value, label]) => (
+              <label key={value} className="flex items-center gap-2 text-sm text-neutral-300">
+                <input type="radio" name="tick-mode" checked={tickMode === value} onChange={() => setTickMode(value)} className="accent-teak-500" />
+                {label}
+              </label>
+            ))}
+            <p className="text-xs leading-relaxed text-neutral-500">Either way, click photos to add or leave them out. The first chosen photo of each product sets its scene.</p>
+          </fieldset>
 
           {!hasKey && (
             <p role="alert" className="rounded border border-amber-700/60 bg-amber-950/30 px-3 py-2.5 text-sm text-amber-100">
@@ -293,8 +314,9 @@ const ProductsScreen: React.FC<ProductsScreenProps> = ({ batch, hasKey, settings
           </Button>
           <p className="text-xs leading-relaxed text-neutral-400">
             {studioBusy && !batch.running ? 'The studio is busy; wait for it to finish. '
-              : 'Products go one after another, three photos at a time. Keep this tab open while it runs. '}
-            New photos wait in Review: nothing on your products changes until you approve them.
+              : `Products go one after another, ${atOnce === 1 ? 'one photo' : `${atOnce} photos`} at a time. Keep this tab open while it runs. `}
+            Each photo is stored on your site the moment it's done, so a closed tab loses nothing; you can resume the rest.
+            Nothing on your products changes until you save it in Review.
           </p>
         </div>
       </aside>

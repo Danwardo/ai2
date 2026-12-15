@@ -19,9 +19,11 @@ function oss_register_routes() {
 		array('/products', 'GET', 'oss_rest_products'),
 		array('/pending', 'GET', 'oss_rest_pending'),
 		array('/results', 'POST', 'oss_rest_save_result'),
-		array($product_route . 'replace', 'POST', 'oss_rest_replace'),
+		array($product_route . 'apply', 'POST', 'oss_rest_apply'),
 		array($product_route . 'discard', 'POST', 'oss_rest_discard'),
 		array($product_route . 'restore', 'POST', 'oss_rest_restore'),
+		array('/batch', 'GET', 'oss_rest_get_batch'),
+		array('/batch', 'POST', 'oss_rest_save_batch'),
 	);
 	foreach ($routes as $route) {
 		register_rest_route($namespace, $route[0], array(
@@ -133,8 +135,17 @@ function oss_rest_products(WP_REST_Request $request) {
 		$args['tax_query'] = array(array('taxonomy' => 'product_cat', 'field' => 'term_id', 'terms' => $category, 'include_children' => true));
 	}
 	$status = (string) $request->get_param('status');
-	if ($status === 'pending' || $status === 'replaced') {
-		$args['meta_query'] = array(array('key' => $status === 'pending' ? OSS_PENDING : OSS_HISTORY, 'compare' => 'EXISTS'));
+	if ($status === 'pending') {
+		$args['post__in'] = oss_products_with_pending() ?: array(0);
+	} elseif ($status === 'replaced') {
+		$args['meta_query'] = array(array('key' => OSS_HISTORY, 'compare' => 'EXISTS'));
+	}
+	// Particular products, e.g. to resume a batch: ?include=12,34
+	$include = array_filter(array_map('intval', explode(',', (string) $request->get_param('include'))));
+	if ($include) {
+		$args['post__in'] = $include;
+		$args['posts_per_page'] = count($include);
+		$args['orderby'] = 'post__in';
 	}
 	$query = oss_product_query($args);
 	$ids = array_map('intval', $query->posts);
@@ -159,14 +170,17 @@ function oss_rest_products(WP_REST_Request $request) {
 }
 
 function oss_rest_pending() {
-	$query = oss_product_query(array('posts_per_page' => 200, 'meta_query' => array(array('key' => OSS_PENDING, 'compare' => 'EXISTS'))));
+	$ids = oss_products_with_pending();
 	$products = array();
-	foreach ($query->posts as $id) {
-		$product = wc_get_product($id);
-		if ($product) {
-			$data = oss_product_data($product);
-			if ($data['pending']) {
-				$products[] = $data;
+	if ($ids) {
+		$query = oss_product_query(array('posts_per_page' => 200, 'post__in' => $ids));
+		foreach ($query->posts as $id) {
+			$product = wc_get_product($id);
+			if ($product) {
+				$data = oss_product_data($product);
+				if ($data['pending']) {
+					$products[] = $data;
+				}
 			}
 		}
 	}
@@ -203,26 +217,26 @@ function oss_rest_save_result(WP_REST_Request $request) {
 	oss_long_request();
 	$description = (string) $request->get_param('description');
 	$model = (string) $request->get_param('model');
-	$attachment_id = oss_save_generated($product, $source_id, $request->get_body(), (string) $request->get_param('name'), $description, $model);
+	$attachment_id = oss_save_generated($product, $source_id, $request->get_body(), (string) $request->get_param('name'),
+		$description, $model, $variant, (int) $request->get_param('mainId'));
 	if (is_wp_error($attachment_id)) {
 		return $attachment_id;
-	}
-	$added = oss_add_pending($product->get_id(), $source_id, $variant, $attachment_id, $description, $model);
-	if (is_wp_error($added)) {
-		oss_delete_generated($attachment_id);
-		return $added;
 	}
 	return array('id' => $attachment_id);
 }
 
-function oss_rest_replace(WP_REST_Request $request) {
+function oss_rest_apply(WP_REST_Request $request) {
 	$product = oss_route_product($request);
 	if (is_wp_error($product)) {
 		return $product;
 	}
-	$items = $request->get_param('items');
-	$replaced = oss_replace($product, is_array($items) ? $items : array());
-	return array('product' => oss_product_data(wc_get_product($product->get_id())), 'replaced' => $replaced);
+	$list = function ($name) use ($request) {
+		$value = $request->get_param($name);
+		return is_array($value) ? $value : array();
+	};
+	oss_long_request();
+	$result = oss_apply($product, $list('replace'), $list('remove'), $list('seen'));
+	return $result + array('product' => oss_product_data(wc_get_product($product->get_id())));
 }
 
 function oss_rest_discard(WP_REST_Request $request) {
@@ -230,8 +244,8 @@ function oss_rest_discard(WP_REST_Request $request) {
 	if (is_wp_error($product)) {
 		return $product;
 	}
-	$sources = $request->get_param('sourceIds');
-	$discarded = oss_discard($product, is_array($sources) ? $sources : array());
+	$versions = $request->get_param('versionIds');
+	$discarded = oss_discard($product, is_array($versions) ? $versions : array());
 	return array('product' => oss_product_data($product), 'discarded' => $discarded);
 }
 
@@ -242,4 +256,26 @@ function oss_rest_restore(WP_REST_Request $request) {
 	}
 	$restored = oss_restore($product);
 	return array('product' => oss_product_data(wc_get_product($product->get_id())), 'restored' => $restored);
+}
+
+/**
+ * The current user's batch plan, so a batch stopped by a closed tab or a crash can be resumed: which
+ * products and photos, with which scene, and which are done. The app keeps it up to date while it runs.
+ */
+function oss_rest_get_batch() {
+	$batch = get_user_meta(get_current_user_id(), '_oss_batch', true);
+	return array('batch' => is_array($batch) ? $batch : null);
+}
+
+function oss_rest_save_batch(WP_REST_Request $request) {
+	$batch = $request->get_param('batch');
+	if ($batch === null) {
+		delete_user_meta(get_current_user_id(), '_oss_batch');
+		return array('batch' => null);
+	}
+	if (!is_array($batch) || empty($batch['jobs']) || !is_array($batch['jobs']) || strlen(wp_json_encode($batch)) > 200000) {
+		return new WP_Error('oss_batch', 'That batch could not be stored.', array('status' => 400));
+	}
+	update_user_meta(get_current_user_id(), '_oss_batch', $batch);
+	return array('batch' => $batch);
 }

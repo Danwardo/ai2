@@ -174,20 +174,29 @@ export interface WpImage {
 export interface WpHistoryEntry {
   id: string;
   time: number;
-  changes: number;
+  /** What changed, e.g. "2 replaced, 1 taken off". */
+  changes: string;
   restored?: number | null;
 }
 
 export interface WpVariant { id: number; thumb: string; large: string; url: string; width?: number; height?: number }
 
-export interface WpPendingImage {
-  sourceId: number;
-  source: { thumb: string; large: string; url: string } | null;
-  main: WpVariant | null;
+/** One stored photo made from a product image: as photographed, and its wider frame when there is one. */
+export interface WpVersion {
+  /** The id of its "as photographed" photo. */
+  id: number;
+  main: WpVariant;
   wide: WpVariant | null;
   description: string;
   model: string;
   created: number;
+}
+
+/** The stored photos made from one product image and awaiting review, oldest first. */
+export interface WpPendingImage {
+  sourceId: number;
+  source: { thumb: string; large: string; url: string } | null;
+  versions: WpVersion[];
 }
 
 export interface WpProduct {
@@ -206,7 +215,7 @@ export interface WpProduct {
 
 export interface WpCategory { id: number; name: string; count: number; parent: number }
 
-export const listProducts = (query: { search?: string; category?: number; page?: number; status?: string }) =>
+export const listProducts = (query: { search?: string; category?: number; page?: number; status?: string; include?: string }) =>
   wpFetch<{ products: WpProduct[]; total: number; pages: number }>('products', { query });
 
 export const listCategories = () => wpFetch<{ categories: WpCategory[] }>('categories');
@@ -219,6 +228,8 @@ export const listPending = () => wpFetch<{ products: WpProduct[] }>('pending');
  */
 export async function saveResult(details: {
   productId: number; sourceId: number; variant: 'main' | 'wide'; name: string; description: string; model: string;
+  /** For a wide photo: the id of its "as photographed" photo. */
+  mainId?: number;
 }, image: Blob) {
   let response: Response;
   try {
@@ -236,14 +247,41 @@ export async function saveResult(details: {
   return payload as { id: number };
 }
 
-/** Puts the approved images on the product in place of the old ones. The old ones stay in the media library. */
-export const replaceImages = (productId: number, items: { sourceId: number; variant: 'main' | 'wide' }[]) =>
-  wpFetch<{ product: WpProduct; replaced: number }>(`products/${productId}/replace`, { body: { items } });
+/**
+ * Saves the reviewed changes to a product: replacements (a chosen version, as photographed or wider),
+ * images taken off it, and the versions that were shown (those not used are kept in the media library).
+ * Old images are never deleted.
+ */
+export const applyChanges = (productId: number, changes: {
+  replace: { sourceId: number; versionId: number; variant: 'main' | 'wide' }[]; remove: number[]; seen: number[];
+}) => wpFetch<{ product: WpProduct; replaced: number; removed: number; kept: number }>(`products/${productId}/apply`, { body: changes });
 
-/** Deletes generated images that were not approved (never the product's own images). */
-export const discardImages = (productId: number, sourceIds?: number[]) =>
-  wpFetch<{ product: WpProduct; discarded: number }>(`products/${productId}/discard`, { body: { sourceIds: sourceIds ?? [] } });
+/** Deletes stored photos awaiting review (the given versions, or all of the product's). Never anything else. */
+export const discardImages = (productId: number, versionIds?: number[]) =>
+  wpFetch<{ product: WpProduct; discarded: number }>(`products/${productId}/discard`, { body: { versionIds: versionIds ?? [] } });
 
-/** Puts the previous images back on the product (the latest replacement first). */
+/** Puts the product's images back as they were before its latest change. */
 export const restoreImages = (productId: number) =>
   wpFetch<{ product: WpProduct; restored: number }>(`products/${productId}/restore`, { body: {} });
+
+/** A batch's plan, kept on the server so a batch stopped by a closed tab or a crash can be resumed. */
+export interface BatchPlan {
+  id: string;
+  started: number;
+  /** Updated while a tab is running it, so another tab can tell. */
+  heartbeat: number;
+  jobs: { productId: number; productName: string; imageIds: number[]; description: string; status: 'waiting' | 'done' | 'failed' }[];
+}
+
+export const getBatchPlan = () => wpFetch<{ batch: BatchPlan | null }>('batch').then(result => result.batch);
+export const saveBatchPlan = (batch: BatchPlan | null) => wpFetch<{ batch: BatchPlan | null }>('batch', { body: { batch } });
+
+/** The same, as the tab closes (the request is allowed to finish after the page has gone). */
+export function saveBatchPlanOnExit(batch: BatchPlan) {
+  if (!wordpress) return;
+  void fetch(endpoint('batch'), {
+    method: 'POST', keepalive: true, credentials: 'same-origin',
+    headers: { 'X-WP-Nonce': wordpress.nonce, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ batch }),
+  }).catch(() => undefined);
+}

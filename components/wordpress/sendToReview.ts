@@ -26,23 +26,28 @@ function variants(item: ImageItem) {
   return { main, wide };
 }
 
-/** A finished studio photo that came from a WordPress product, and has changed since it was last sent. */
-export const canSend = (item: ImageItem) =>
-  !!item.wp && item.status === 'completed' && !!item.resultUrl && item.wp.sentUrl !== item.resultUrl;
+/**
+ * What identifies one result from the model. Switching between "as photographed" and "wider" changes the
+ * photo shown but not this, so it is not stored twice (both framings are stored together anyway).
+ */
+export const saveKey = (item: ImageItem) => item.stages?.croppedUrl ?? item.stages?.modelUrl ?? item.resultUrl ?? '';
+
+/** A finished studio photo that came from a WordPress product and has not been stored yet. */
+export const needsStoring = (item: ImageItem) =>
+  !!item.wp && item.status === 'completed' && !!item.resultUrl && item.wp.sentKey !== saveKey(item);
 
 /**
- * Saves one finished photo to WordPress, awaiting review on its product. Sending a photo again replaces
- * its earlier unapproved version there. Returns the result URL that was sent.
+ * Stores one finished photo on the server, awaiting review on its product. A photo made again is stored as
+ * a new version beside the earlier ones; nothing is replaced.
  */
-export async function sendToReview(item: ImageItem, description: string) {
+export async function storePhoto(item: ImageItem, description: string) {
   const link = item.wp;
   if (!link || !item.resultUrl) throw new Error(`${item.file.name} did not come from a product.`);
   const { main, wide } = variants(item);
   const name = item.seoKeywords || `${link.productSlug}-garden-${link.sourceId}`;
   const common = { productId: link.productId, sourceId: link.sourceId, description, model: item.model || '' };
-  await saveResult({ ...common, variant: 'main', name }, await forUpload(main!));
-  if (wide) await saveResult({ ...common, variant: 'wide', name: `${name}-wider` }, await forUpload(wide));
-  return item.resultUrl;
+  const stored = await saveResult({ ...common, variant: 'main', name }, await forUpload(main!));
+  if (wide) await saveResult({ ...common, variant: 'wide', name: `${name}-wider`, mainId: stored.id }, await forUpload(wide));
 }
 
 /** Errors that will fail every photo until fixed (billing, quota, key), so a batch stops instead of carrying on. */

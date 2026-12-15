@@ -106,8 +106,8 @@ export interface WordPressLink {
   productName: string;
   /** The scene description the batch gave the product. */
   description?: string;
-  /** The result URL last sent for review (so it is not sent twice). */
-  sentUrl?: string;
+  /** Identifies the result last stored on the server (see saveKey), so it is not stored twice. */
+  sentKey?: string;
 }
 
 export type PlacementAnchor = 'center' | 'left' | 'right' | 'custom';

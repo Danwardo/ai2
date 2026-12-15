@@ -28,7 +28,7 @@ import { APP_VERSION, APP_COMMIT, APP_BUILT } from './services/version';
 import { loadTestPhotos, DEFAULT_SCENE_DESCRIPTION, readSetting, writeSetting } from './services/testPhotos';
 import { isWordPress, wordpress } from './services/wordpress';
 import { useWordPressBatch } from './components/wordpress/useWordPressBatch';
-import { canSend, sendToReview } from './components/wordpress/sendToReview';
+import { useAutoStore } from './components/wordpress/useAutoStore';
 import ProductsScreen from './components/wordpress/ProductsScreen';
 import ReviewScreen from './components/wordpress/ReviewScreen';
 
@@ -809,43 +809,31 @@ const App: React.FC = () => {
     setGradeRefId(null);
     await afterRender();
     await runSceneActionRef.current(items);
+    // Each photo is stored as it finishes; wait for the last ones before moving on.
+    await afterRender();
+    await autoStoreRef.current.idle();
     await afterRender();
     return items.map(item => imagesRef.current.find(img => img.id === item.id) ?? item);
   };
 
   const [view, setView] = useState<'products' | 'studio' | 'review'>(isWordPress ? 'products' : 'studio');
   const [reviewCount, setReviewCount] = useState(0);
-  const [savedTick, setSavedTick] = useState(0);
-  const markSent = (sent: { id: string; url: string }[]) => {
-    const urls = new Map(sent.map(entry => [entry.id, entry.url]));
-    setImages(prev => prev.map(img => urls.has(img.id) && img.wp ? { ...img, wp: { ...img.wp, sentUrl: urls.get(img.id) } } : img));
-    setSavedTick(tick => tick + 1);
-  };
-  const wpBatch = useWordPressBatch(runProduct, markSent);
+  const [storedTick, setStoredTick] = useState(0);
+  const [editing, setEditing] = useState<number | null>(null);
 
-  // Photos made or remade in the studio by hand (after a batch stopped, or to try again) go to Review here.
-  const [sending, setSending] = useState(false);
-  const [sentNote, setSentNote] = useState('');
-  const sendStudioPhotos = async () => {
-    const ready = imagesRef.current.filter(item => canSend(item) && !isStale(item));
-    if (!ready.length || sending) return;
-    setSending(true);
-    setSentNote('');
-    setActionError('');
-    const sent: { id: string; url: string }[] = [];
-    try {
-      for (const [i, item] of ready.entries()) {
-        setProgress(`Sending ${i + 1} of ${ready.length} to Review…`);
-        sent.push({ id: item.id, url: await sendToReview(item, prompt.trim() || item.wp?.description || '') });
-      }
-      setSentNote(`${sent.length} photo${sent.length === 1 ? '' : 's'} sent to Review.`);
-    } catch (error) {
-      setActionError(error instanceof Error ? error.message : 'The photos could not be sent to Review.');
-    } finally {
-      if (sent.length) markSent(sent);
-      setSending(false);
-    }
+  // Every finished photo from a product is stored on the server the moment it is done (WordPress only).
+  const markStored = (stored: { id: string; key: string }[]) => {
+    const keys = new Map(stored.map(entry => [entry.id, entry.key]));
+    setImages(prev => prev.map(img => keys.has(img.id) && img.wp ? { ...img, wp: { ...img.wp, sentKey: keys.get(img.id) } } : img));
+    setStoredTick(tick => tick + 1);
   };
+  const autoStore = useAutoStore(isWordPress ? images : [], item => isStale(item),
+    item => prompt.trim() || item.wp?.description || '', markStored);
+  const autoStoreRef = useRef(autoStore);
+  autoStoreRef.current = autoStore;
+  const notStored = Object.values(autoStore.failed);
+
+  const wpBatch = useWordPressBatch(runProduct, autoStore.wasStored);
 
   const handleBulkGenerate = () => runSceneAction(
     images.filter(item => item.compositionKey !== currentKey || item.status !== 'completed'),
@@ -1044,7 +1032,6 @@ const App: React.FC = () => {
   const activeStale = !!activeImage && isStale(activeImage);
   const sceneSourceId = insertionMode === 'nano' ? activeScene?.sourceItemId : undefined;
   const doneCount = images.filter(item => item.resultUrl && !isStale(item)).length;
-  const sendCount = images.filter(item => canSend(item) && !isStale(item)).length;
   const primaryLabel = direct && sceneFirst ? 'Create the scene from this photo'
     : direct ? 'Create photo from description'
     : activeImage?.id === sceneSourceId ? 'Recreate scene from this photo'
@@ -1075,8 +1062,16 @@ const App: React.FC = () => {
           <a href={wordpress.adminUrl} className="text-sm text-neutral-400 hover:text-neutral-100">Back to WordPress</a>
         )}
         <div className={`flex items-center gap-2 ${view === 'studio' ? '' : 'hidden'}`}>
-          {(busy || sending) && progress && <span role="status" className="hidden max-w-xs truncate text-xs text-teak-300 md:inline">{progress}</span>}
-          {!busy && !sending && sentNote && <span role="status" className="hidden max-w-xs truncate text-xs text-teak-300 md:inline">{sentNote}</span>}
+          {busy && progress && <span role="status" className="hidden max-w-xs truncate text-xs text-teak-300 md:inline">{progress}</span>}
+          {wordpress && autoStore.storing > 0 && (
+            <span role="status" className="text-xs text-neutral-300">Storing {autoStore.storing} photo{autoStore.storing === 1 ? '' : 's'}…</span>
+          )}
+          {wordpress && notStored.length > 0 && autoStore.storing === 0 && (
+            <span role="alert" className="flex items-center gap-2 text-xs text-red-300" title={notStored[0].message}>
+              {notStored.length} photo{notStored.length === 1 ? '' : 's'} not stored: {notStored[0].message}
+              <Button onClick={autoStore.retry}>Try again</Button>
+            </span>
+          )}
           <Button onClick={() => fileInputRef.current?.click()}>Add photos</Button>
           <span className="hidden sm:block">
             <Button disabled={exporting || images.length === 0} onClick={() => void downloadTestPack()}
@@ -1084,17 +1079,30 @@ const App: React.FC = () => {
               Download test pack
             </Button>
           </span>
-          <Button variant={wordpress ? 'secondary' : 'primary'} disabled={!canDownload || doneCount === 0} onClick={() => downloadImages(images)}>
+          <Button variant="primary" disabled={!canDownload || doneCount === 0} onClick={() => downloadImages(images)}>
             Export {doneCount > 0 ? doneCount : ''} photo{doneCount === 1 ? '' : 's'}
           </Button>
-          {wordpress && (
-            <Button variant="primary" disabled={sending || busy || sendCount === 0} onClick={() => void sendStudioPhotos()}
-              title="Save the finished photos to their products, awaiting your review">
-              {sending ? 'Sending…' : sendCount ? `Send ${sendCount} to Review` : 'Send to Review'}
-            </Button>
-          )}
         </div>
       </header>
+
+      {wordpress && !wpBatch.running && wpBatch.unfinished && (
+        <div role="status" className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-neutral-800 bg-neutral-950 px-4 py-2 text-sm">
+          <span className="text-neutral-200">
+            {wpBatch.runningElsewhere ? 'A batch is running in another tab: ' : 'A batch was left unfinished: '}
+            <span className="tabular">{wpBatch.unfinished.jobs.filter(job => job.status !== 'waiting').length}</span> of{' '}
+            <span className="tabular">{wpBatch.unfinished.jobs.length}</span> products done.
+            <span className="text-neutral-400"> Its photos made so far are stored in Review.</span>
+          </span>
+          <span className="ml-auto flex items-center gap-2">
+            <Button variant={wpBatch.runningElsewhere ? 'secondary' : 'primary'} disabled={wpBatch.resuming || busy}
+              onClick={() => { setView('studio'); void wpBatch.resume(); }}
+              title={wpBatch.runningElsewhere ? 'Only if that tab has closed or crashed in the last minute' : undefined}>
+              {wpBatch.resuming ? 'Resuming…' : `${wpBatch.runningElsewhere ? 'Resume here anyway' : 'Resume'}: ${wpBatch.unfinished.jobs.filter(job => job.status === 'waiting').length} to go`}
+            </Button>
+            {!wpBatch.runningElsewhere && <Button variant="quiet" onClick={() => void wpBatch.forget()}>Forget it</Button>}
+          </span>
+        </div>
+      )}
 
       {wordpress && wpBatch.jobs.length > 0 && (
         <div role="status" className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-neutral-800 bg-neutral-950 px-4 py-2 text-sm">
@@ -1106,11 +1114,11 @@ const App: React.FC = () => {
             </span>
           ) : (
             <span className="text-neutral-200">
-              Batch finished: <span className="tabular">{wpBatch.jobs.reduce((n, job) => n + job.saved, 0)}</span> photos ready for review
+              Batch finished: <span className="tabular">{wpBatch.jobs.reduce((n, job) => n + job.saved, 0)}</span> photos stored for review
               {wpBatch.jobs.some(job => job.failed) && <>, <span className="tabular">{wpBatch.jobs.reduce((n, job) => n + job.failed, 0)}</span> failed</>}
               {wpBatch.jobs.some(job => job.notMade) && <>, <span className="tabular">{wpBatch.jobs.reduce((n, job) => n + job.notMade, 0)}</span> not made</>}
               {wpBatch.jobs.some(job => job.status === 'stopped') && ', stopped early'}.
-              {sendCount > 0 && <span className="text-neutral-400"> Photos you finish in the Studio go to Review with Send to Review.</span>}
+              <span className="text-neutral-400"> Photos you make again in the Studio are stored too, as new versions.</span>
             </span>
           )}
           <details className="text-xs text-neutral-400">
@@ -1118,10 +1126,10 @@ const App: React.FC = () => {
             <ol className="mt-1 space-y-0.5">
               {wpBatch.jobs.map(job => (
                 <li key={job.product.id}>
-                  {job.product.name}: {{ waiting: 'waiting', running: 'running', saving: 'saving', done: `${job.saved} saved`, failed: 'failed', stopped: 'not started' }[job.status]}
+                  {job.product.name}: {{ waiting: 'waiting', running: 'running', done: `${job.saved} stored`, failed: 'failed', stopped: 'not started' }[job.status]}
                   {job.failed > 0 && job.status === 'done' && `, ${job.failed} failed`}
                   {job.notMade > 0 && `, ${job.notMade} not made`}
-                  {job.message && job.status !== 'running' && job.status !== 'saving' && <span className="text-red-300"> {job.message}</span>}
+                  {job.message && job.status !== 'running' && <span className="text-red-300"> {job.message}</span>}
                 </li>
               ))}
             </ol>
@@ -1139,12 +1147,13 @@ const App: React.FC = () => {
       {wordpress && (
         <div className={view === 'products' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
           <ProductsScreen batch={wpBatch} hasKey={wordpress.hasKey} settingsUrl={wordpress.settingsUrl}
-            studioDescription={prompt} studioBusy={busy} onStarted={() => setView('studio')} />
+            studioDescription={prompt} studioBusy={busy} onStarted={() => setView('studio')}
+            onEdit={productId => { setEditing(productId); setView('review'); }} />
         </div>
       )}
       {wordpress && (
         <div className={view === 'review' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
-          <ReviewScreen refreshKey={savedTick} onCount={setReviewCount} />
+          <ReviewScreen refreshKey={view === 'review' ? storedTick : -1} onCount={setReviewCount} editing={editing} />
         </div>
       )}
 

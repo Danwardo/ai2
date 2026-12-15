@@ -16,20 +16,25 @@ ones you approve on your products. The old images are kept in the media library 
 
 == Using it ==
 
-* Products: tick products. All their photos are included; click a photo to leave it out. Write a scene
-  description, and with "A different garden for each product" on, write a variation for each product.
-  Make new photos runs the products one after another, through the same studio as in AI Studio. Keep the
-  tab open while it runs.
-* Review: each new photo next to the one now on the site. Tick the ones to use, choose "As photographed"
-  or "Wider, no crop" where offered, then Replace. Discard deletes new photos you don't want.
-* Restore previous images (Review, or Products) puts the old images back in their places.
+* Products: click photos to choose them, or tick a product to choose all its photos (or only its main
+  image: your choice in the panel). Write a scene description; with "A different garden for each product"
+  on, write a variation for each product. Make new photos runs the products one after another, through the
+  same studio as in AI Studio. Keep the tab open while it runs.
+* Every photo is stored on your site the moment it's done. If the tab closes or crashes, the next visit
+  offers to resume the products not yet done.
+* Review: each of the product's images as it is now, with the new photo beside it. Choose Keep current or
+  Use new (and which version, and "As photographed" or "Wider, no crop"), tick any image to take off the
+  product, then Save. Edit images on Products opens any product here, new photos or not.
+* Restore previous images puts the product's images back as they were before its last change.
 
 == What it changes ==
 
-* Replacing swaps the image in the same place: main image, gallery position, and any variation using it.
-* Old images are never deleted. They stay in the media library, attached to the product as before.
-* The only images ever deleted are new ones that were never approved.
-* New photos awaiting review are hidden from the media library until approved.
+* Replacing puts the new image in the same place: main image, gallery position, and any variation using it.
+* Taking an image off unlinks it from the product. If that was the main image, the first gallery image
+  becomes the main image.
+* Nothing is deleted: images replaced or taken off stay in the media library, and new photos you don't use
+  are kept there too. The only thing ever deleted is a new photo awaiting review, when you choose Delete.
+* New photos awaiting review are hidden from the media library until you save them or keep them.
 
 == Server load ==
 
